@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { consumeServerDailyTurn, getQuotaStatusSnapshot, isMinuteRateLimited } from './server_quota';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -157,34 +158,32 @@ const VERIFY_CACHE_TTL_MS = 30 * 60 * 1000;
 const VERIFY_CACHE_MAX = 200;
 const verifyCache = new Map<string, CachedWolframResponse>();
 
-const RATE_WINDOW_MS = 60 * 1000;
-const RATE_MAX_REQUESTS = 30;
-const ipHitsMap = new Map<string, number[]>();
-
-function isRateLimited(ipKey: string, now: number): boolean {
-  const prev = ipHitsMap.get(ipKey) ?? [];
-  const recent = prev.filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (recent.length >= RATE_MAX_REQUESTS) {
-    ipHitsMap.set(ipKey, recent);
-    return true;
-  }
-  recent.push(now);
-  ipHitsMap.set(ipKey, recent);
-  // Bounded cleanup if map grows
-  if (ipHitsMap.size > 1000) {
-    for (const [k, list] of ipHitsMap.entries()) {
-      if (list.every((ts) => now - ts >= RATE_WINDOW_MS)) {
-        ipHitsMap.delete(k);
-      }
-    }
-  }
-  return false;
-}
-
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
+
+  app.get('/api/status', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getQuotaStatusSnapshot());
+  });
+
+  app.post('/api/quota/consume', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const clientIp = (req.ip || req.socket.remoteAddress || 'unknown').trim();
+    const outcome = consumeServerDailyTurn(clientIp);
+    if (!outcome.allowed) {
+      res.status(429).json({
+        ...outcome.status,
+        ok: false,
+        errorCode: 'RESOURCE_EXHAUSTED',
+        scope: outcome.scope,
+        retryAfterSec: outcome.retryAfterSec,
+      });
+      return;
+    }
+    res.json(outcome.status);
+  });
 
   app.post('/api/wolfram/verify', async (req: Request, res: Response) => {
     const appId = (process.env.WOLFRAM_APP_ID ?? '').trim();
@@ -195,8 +194,16 @@ async function startServer() {
 
     const clientIp = (req.ip || req.socket.remoteAddress || 'unknown').trim();
     const now = Date.now();
-    if (isRateLimited(clientIp, now)) {
-      res.status(429).json({ ok: false, configured: true, rateLimited: true });
+    const rate = isMinuteRateLimited(clientIp, now);
+    if (rate.limited) {
+      res.status(429).json({
+        ok: false,
+        configured: true,
+        errorCode: 'RESOURCE_EXHAUSTED',
+        scope: 'minute',
+        retryAfterSec: rate.retryAfterSec,
+        rateLimited: true,
+      });
       return;
     }
 

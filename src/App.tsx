@@ -11,17 +11,26 @@ import {
   Play,
   Square,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FooterDonateButton } from './components/DonateZaloBlock';
 import { MathTex } from './components/MathTex';
-import { SymbolicLegendInspector } from './components/SymbolicLegendInspector';
-import { TechSpecDrawer } from './components/TechSpecDrawer';
+import { QuotaNoticeOverlay } from './components/QuotaNoticeOverlay';
 import { VariationTableViewport } from './components/VariationTableViewport';
-import { VerificationSuiteModal } from './components/VerificationSuiteModal';
 import { SvgThemeMode, TableDomainDisplayMode } from './engine/m13_svg_renderer';
 import { exportSvgFile, generateTechnicalTxtReport } from './engine/m15_export_and_tests';
 import { parseBoundExpression } from './engine/m1_parser';
 import { analyzeFunctionVTFs } from './engine/m7_to_m12_analysis';
 import { MathematicalDataModel, PrecisionLevel, StudyRangeConfig, ValidationStatusCode } from './engine/types';
+
+const LazySymbolicLegendInspector = lazy(() =>
+  import('./components/SymbolicLegendInspector').then((m) => ({ default: m.SymbolicLegendInspector }))
+);
+const LazyTechSpecDrawer = lazy(() =>
+  import('./components/TechSpecDrawer').then((m) => ({ default: m.TechSpecDrawer }))
+);
+const LazyVerificationSuiteModal = lazy(() =>
+  import('./components/VerificationSuiteModal').then((m) => ({ default: m.VerificationSuiteModal }))
+);
 import type { VtfsWorkerResponse } from './engine/vtfs.worker';
 import { reconcileWithWolframData, WolframVerifyPayload } from './engine/wolfram_reconciler';
 import {
@@ -237,6 +246,41 @@ export default function App() {
   const [committedRange, setCommittedRange] = useState<StudyRangeConfig>(DEFAULT_RANGE_REAL);
   const [committedPrecision, setCommittedPrecision] = useState<PrecisionLevel>(25);
   const [analysisNonce, setAnalysisNonce] = useState<number>(0);
+
+  // Part 2: Server quota, notice & freeze state
+  const [remainingToday, setRemainingToday] = useState<number | null>(null);
+  const [quotaNoticeOpen, setQuotaNoticeOpen] = useState(false);
+  const [uiFrozen, setUiFrozen] = useState(false);
+  const [quotaWarningNote, setQuotaWarningNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    const w = window as unknown as { __VTFS_SIGNAL_READY__?: () => void };
+    w.__VTFS_SIGNAL_READY__?.();
+  }, []);
+
+  const fetchServerQuotaStatus = useCallback(async () => {
+    setUiFrozen(false);
+    setQuotaWarningNote(null);
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { remainingToday?: number };
+      if (typeof data.remainingToday === 'number') {
+        setRemainingToday(data.remainingToday);
+        if (data.remainingToday <= 2) {
+          setQuotaNoticeOpen(true);
+        } else {
+          setQuotaNoticeOpen(false);
+        }
+      }
+    } catch {
+      // Network loss must never count as quota exhausted
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchServerQuotaStatus();
+  }, [fetchServerQuotaStatus]);
 
   const boundsValidation = useMemo(() => {
     if (studyRange.mode === 'auto_real') {
@@ -541,21 +585,71 @@ export default function App() {
 
   const presets = useMemo(() => getPresets(resolvedLocale), [resolvedLocale]);
 
+  const consumeTurnAndRun = useCallback(
+    async (action: () => void) => {
+      if (uiFrozen) return;
+      setQuotaWarningNote(null);
+
+      try {
+        const res = await fetch('/api/quota/consume', { method: 'POST', cache: 'no-store' });
+        const data = (await res.json().catch(() => ({}))) as {
+          remainingToday?: number;
+          scope?: 'minute' | 'daily';
+          retryAfterSec?: number;
+        };
+
+        if (res.status === 429) {
+          if (data.scope === 'minute') {
+            setQuotaWarningNote(
+              isEn
+                ? `Rate limit per minute reached (${data.retryAfterSec ?? 10}s). Please wait a moment and try again.`
+                : `Đã chạm giới hạn lượt mỗi phút (RESOURCE_EXHAUSTED). Vui lòng đợi ${data.retryAfterSec ?? 10}s rồi thử lại.`
+            );
+            return;
+          }
+          setRemainingToday(0);
+          setQuotaNoticeOpen(true);
+          return;
+        }
+
+        if (typeof data.remainingToday === 'number') {
+          setRemainingToday(data.remainingToday);
+          if (data.remainingToday <= 2) {
+            setQuotaNoticeOpen(true);
+          }
+        }
+        action();
+      } catch {
+        setQuotaWarningNote(
+          isEn
+            ? 'Network unavailable while checking daily quota — running local calculation without deducting turns.'
+            : 'Mất kết nối máy chủ kiểm tra lượt — không tính là hết lượt ngày, tiếp tục chạy phân tích cục bộ.'
+        );
+        action();
+      }
+    },
+    [uiFrozen, isEn]
+  );
+
   const handleAnalyze = useCallback(() => {
     if (!boundsValidation.valid) return;
-    setCommittedFormula(formulaInput);
-    setCommittedRange({ ...studyRange });
-    setCommittedPrecision(precision);
-    setAnalysisNonce((n) => n + 1);
-  }, [boundsValidation.valid, formulaInput, studyRange, precision]);
+    void consumeTurnAndRun(() => {
+      setCommittedFormula(formulaInput);
+      setCommittedRange({ ...studyRange });
+      setCommittedPrecision(precision);
+      setAnalysisNonce((n) => n + 1);
+    });
+  }, [boundsValidation.valid, consumeTurnAndRun, formulaInput, studyRange, precision]);
 
   const handleSelectPreset = (p: PresetItem) => {
-    setFormulaInput(p.formula);
-    setStudyRange({ ...p.range });
-    setCommittedFormula(p.formula);
-    setCommittedRange({ ...p.range });
-    setCommittedPrecision(precision);
-    setAnalysisNonce((n) => n + 1);
+    void consumeTurnAndRun(() => {
+      setFormulaInput(p.formula);
+      setStudyRange({ ...p.range });
+      setCommittedFormula(p.formula);
+      setCommittedRange({ ...p.range });
+      setCommittedPrecision(precision);
+      setAnalysisNonce((n) => n + 1);
+    });
   };
 
   const handleQuickSwitchBounded = () => {
@@ -566,9 +660,11 @@ export default function App() {
       aInclusive: true,
       bInclusive: true,
     };
-    setStudyRange(bounded);
-    setCommittedRange(bounded);
-    setAnalysisNonce((n) => n + 1);
+    void consumeTurnAndRun(() => {
+      setStudyRange(bounded);
+      setCommittedRange(bounded);
+      setAnalysisNonce((n) => n + 1);
+    });
   };
 
   const handleCopy = async (key: string, text: string) => {
@@ -806,6 +902,18 @@ export default function App() {
 
       {/* Main Split Workspace */}
       <main id="workspace" className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
+        {quotaWarningNote && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+            <span>{quotaWarningNote}</span>
+            <button
+              type="button"
+              onClick={() => setQuotaWarningNote(null)}
+              className="rounded border border-amber-500/40 px-2 py-0.5 text-[11px] hover:bg-amber-500/20 whitespace-nowrap"
+            >
+              {isEn ? 'Dismiss' : 'Đóng'}
+            </button>
+          </div>
+        )}
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
           {/* Left Control & Parameter Column */}
           <aside className="w-full shrink-0 space-y-4 lg:w-[370px]">
@@ -1390,31 +1498,44 @@ export default function App() {
             />
 
             {/* Symbolic Legend & 25-200 Digit Value Inspector */}
-            <SymbolicLegendInspector model={model} locale={resolvedLocale} />
+            <Suspense fallback={<div className="h-24 rounded-lg border border-slate-800 bg-slate-900/40" />}>
+              <LazySymbolicLegendInspector model={model} locale={resolvedLocale} />
+            </Suspense>
           </div>
         </div>
       </main>
 
-      <VerificationSuiteModal
-        isOpen={isTestSuiteOpen}
-        onClose={() => setIsTestSuiteOpen(false)}
-        precision={precision}
-        locale={resolvedLocale}
-        onLoadCase={(f, r) => {
-          setFormulaInput(f);
-          setStudyRange(r);
-          setCommittedFormula(f);
-          setCommittedRange(r);
-          setCommittedPrecision(precision);
-        }}
-      />
+      {isTestSuiteOpen && (
+        <Suspense fallback={null}>
+          <LazyVerificationSuiteModal
+            isOpen={isTestSuiteOpen}
+            onClose={() => setIsTestSuiteOpen(false)}
+            precision={precision}
+            locale={resolvedLocale}
+            onLoadCase={(f, r) => {
+              void consumeTurnAndRun(() => {
+                setFormulaInput(f);
+                setStudyRange(r);
+                setCommittedFormula(f);
+                setCommittedRange(r);
+                setCommittedPrecision(precision);
+                setAnalysisNonce((n) => n + 1);
+              });
+            }}
+          />
+        </Suspense>
+      )}
 
-      <TechSpecDrawer
-        isOpen={isSpecOpen}
-        onClose={() => setIsSpecOpen(false)}
-        model={model}
-        locale={resolvedLocale}
-      />
+      {isSpecOpen && (
+        <Suspense fallback={null}>
+          <LazyTechSpecDrawer
+            isOpen={isSpecOpen}
+            onClose={() => setIsSpecOpen(false)}
+            model={model}
+            locale={resolvedLocale}
+          />
+        </Suspense>
+      )}
 
       {isDraftExportConfirmOpen && (
         <div
@@ -1459,14 +1580,29 @@ export default function App() {
         </div>
       )}
 
+      <QuotaNoticeOverlay
+        remainingToday={remainingToday}
+        noticeOpen={quotaNoticeOpen}
+        uiFrozen={uiFrozen}
+        onDismiss={() => {
+          setQuotaNoticeOpen(false);
+          if (remainingToday !== null && remainingToday <= 0) {
+            setUiFrozen(true);
+          }
+        }}
+      />
+
       <footer className="border-t border-slate-800/80 bg-slate-950/90 px-4 py-5 sm:px-6">
         <div className="mx-auto max-w-[1440px] space-y-2 text-xs text-slate-400">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-display text-sm font-semibold text-slate-200">
               VTFs — Variation Table of Functions
             </div>
-            <div className="font-medium text-cyan-300">
-              {isEn ? 'Author: Lê Hoàng Minh (34% contribution)' : 'Author: Lê Hoàng Minh (đóng góp 34%)'}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="font-medium text-cyan-300">
+                {isEn ? 'Author: Lê Hoàng Minh (34% contribution)' : 'Author: Lê Hoàng Minh (đóng góp 34%)'}
+              </div>
+              <FooterDonateButton />
             </div>
           </div>
           <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3 text-[11px] leading-relaxed text-slate-400">

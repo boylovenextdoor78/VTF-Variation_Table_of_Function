@@ -6,6 +6,7 @@ import {
   FileText,
   GitCommitHorizontal,
   Image as ImageIcon,
+  LineChart,
   Moon,
   Slash,
   Sun,
@@ -13,12 +14,17 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { renderVariationTableSvgSafe, SvgThemeMode, TableDomainDisplayMode } from '../engine/m13_svg_renderer';
 import { exportPngFile, exportSvgFile, exportTxtFile } from '../engine/m15_export_and_tests';
 import { MathematicalDataModel } from '../engine/types';
 import { ResolvedLocale } from '../i18n';
-import { IntersectionOverlayLab } from './IntersectionOverlayLab';
+import { GraphErrorBoundary } from '../features/graphing/ErrorBoundary';
+
+const LazyIntersectionOverlayLab = lazy(() =>
+  import('./IntersectionOverlayLab').then((m) => ({ default: m.IntersectionOverlayLab }))
+);
+const LazyGraphingTab = lazy(() => import('../features/graphing/GraphingTab'));
 
 interface VariationTableViewportProps {
   model: MathematicalDataModel;
@@ -39,7 +45,7 @@ export function VariationTableViewport({
   onQuickSwitchToBounded,
   locale,
 }: VariationTableViewportProps) {
-  const [viewMode, setViewMode] = useState<'table' | 'intersection'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'intersection' | 'graphing'>('table');
   const [zoom, setZoom] = useState<number>(1);
   const [pngScale, setPngScale] = useState<2 | 4>(2);
   const [exportNote, setExportNote] = useState<string | null>(null);
@@ -157,6 +163,18 @@ export function VariationTableViewport({
             >
               <GitCommitHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               {isEn ? 'Line Intersection y = m' : 'Tương giao y = m'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('graphing')}
+              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                viewMode === 'graphing'
+                  ? 'bg-emerald-600/25 text-emerald-100'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <LineChart className="h-3.5 w-3.5" aria-hidden="true" />
+              {isEn ? 'Function Graph' : 'Đồ thị hàm số'}
             </button>
           </div>
 
@@ -401,8 +419,28 @@ export function VariationTableViewport({
             />
           </div>
         </div>
+      ) : viewMode === 'intersection' ? (
+        <Suspense
+          fallback={
+            <div className="p-8 text-center text-xs text-slate-400">
+              {isEn ? 'Loading intersection lab…' : 'Đang tải phòng thí nghiệm tương giao…'}
+            </div>
+          }
+        >
+          <LazyIntersectionOverlayLab model={model} svgTheme={svgTheme} locale={locale} />
+        </Suspense>
       ) : (
-        <IntersectionOverlayLab model={model} svgTheme={svgTheme} locale={locale} />
+        <GraphErrorBoundary locale={locale}>
+          <Suspense
+            fallback={
+              <div className="p-8 text-center text-xs text-slate-400">
+                {isEn ? 'Loading graphing workspace…' : 'Đang tải không gian đồ thị…'}
+              </div>
+            }
+          >
+            <LazyGraphingTab model={model} svgTheme={svgTheme} locale={locale} />
+          </Suspense>
+        </GraphErrorBoundary>
       )}
     </section>
   );
