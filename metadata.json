@@ -1,0 +1,8 @@
+{
+  "name": "VTFs — Variation Table of Functions",
+  "description": "High-precision mathematical analysis engine and SVG vector variation table generator for single-variable functions with symbolic derivatives, interval arithmetic verification, periodicity detection, and 25–200 digit precision.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
