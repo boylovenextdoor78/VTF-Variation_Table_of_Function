@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DonateZaloBlock, ZALO_DONATE_URL } from './DonateZaloBlock';
+import { DonateZaloBlock } from './DonateZaloBlock';
 
 const REVISIT_STORAGE_KEY = 'vtfs_quota_revisit_at';
 
@@ -54,6 +54,7 @@ interface QuotaNoticeOverlayProps {
   noticeOpen: boolean;
   uiFrozen: boolean;
   onDismiss: () => void;
+  onOpenDonate: () => void;
 }
 
 export function QuotaNoticeOverlay({
@@ -61,6 +62,7 @@ export function QuotaNoticeOverlay({
   noticeOpen,
   uiFrozen,
   onDismiss,
+  onOpenDonate,
 }: QuotaNoticeOverlayProps) {
   const [canDismiss, setCanDismiss] = useState(false);
 
@@ -91,15 +93,14 @@ export function QuotaNoticeOverlay({
             className="fixed inset-0 z-40 cursor-wait bg-transparent"
             aria-label="Hết lượt sử dụng trong ngày"
           />
-          <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-cyan-400/50 bg-[#0b1120] px-3.5 py-2.5 shadow-2xl">
-            <a
-              href={ZALO_DONATE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-xs font-semibold text-[#96fada] hover:underline whitespace-nowrap"
+          <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-cyan-400/50 bg-[#0b1120] p-1.5 shadow-2xl">
+            <button
+              type="button"
+              onClick={onOpenDonate}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded px-3 text-xs font-semibold text-[#96fada] hover:bg-cyan-500/15 whitespace-nowrap"
             >
-              Mở Zalo (Donate: 0962560284)
-            </a>
+              Ủng hộ dự án (QR)
+            </button>
           </div>
         </>
       )}
@@ -116,7 +117,7 @@ export function QuotaNoticeOverlay({
             </p>
 
             <div className="border-t border-slate-800 pt-3.5">
-              <DonateZaloBlock />
+              <DonateZaloBlock onOpenDonate={onOpenDonate} />
             </div>
 
             <div className="flex items-center justify-between pt-2">

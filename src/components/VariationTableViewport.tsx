@@ -20,6 +20,7 @@ import { exportPngFile, exportSvgFile, exportTxtFile } from '../engine/m15_expor
 import { MathematicalDataModel } from '../engine/types';
 import { ResolvedLocale } from '../i18n';
 import { GraphErrorBoundary } from '../features/graphing/ErrorBoundary';
+import { AccessibleMenu } from './AccessibleMenu';
 
 const LazyIntersectionOverlayLab = lazy(() =>
   import('./IntersectionOverlayLab').then((m) => ({ default: m.IntersectionOverlayLab }))
@@ -60,10 +61,12 @@ export function VariationTableViewport({
   const svgOutput = svgRenderResult?.ok ? svgRenderResult.output : null;
   const svgErrorMsg = svgRenderResult && !svgRenderResult.ok ? svgRenderResult.message : null;
 
-  const handleExportPng = async () => {
+  const handleExportPng = async (scaleOverride?: 2 | 4) => {
+    const scaleToUse = scaleOverride ?? pngScale;
+    setPngScale(scaleToUse);
     try {
-      await exportPngFile(model, svgTheme, pngScale, domainMode, locale);
-      setExportNote(isEn ? `Exported PNG (${pngScale}x)` : `Đã xuất PNG (${pngScale}x)`);
+      await exportPngFile(model, svgTheme, scaleToUse, domainMode, locale);
+      setExportNote(isEn ? `Exported PNG (${scaleToUse}x)` : `Đã xuất PNG (${scaleToUse}x)`);
       setTimeout(() => setExportNote(null), 2500);
     } catch {
       setExportNote(isEn ? 'PNG export failed' : 'Lỗi xuất PNG');
@@ -73,7 +76,7 @@ export function VariationTableViewport({
 
   if (svgErrorMsg) {
     return (
-      <section className="rounded-lg border border-rose-500/40 bg-slate-900/80 p-6">
+      <section className="border-y border-rose-500/40 bg-rose-950/15 py-6 px-4">
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" aria-hidden="true" />
           <div className="space-y-1.5">
@@ -95,7 +98,7 @@ export function VariationTableViewport({
     const secondaryMsg = isEn ? undefined : model.renderBlockReason?.en;
 
     return (
-      <section className="rounded-lg border border-amber-500/30 bg-slate-900/80 p-6">
+      <section className="border-y border-amber-500/35 bg-amber-950/10 py-6 px-4">
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
           <div className="space-y-3">
@@ -119,7 +122,7 @@ export function VariationTableViewport({
                 <button
                   type="button"
                   onClick={onQuickSwitchToBounded}
-                  className="inline-flex items-center gap-2 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20 focus-visible:outline-2 focus-visible:outline-cyan-400 whitespace-nowrap"
+                  className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-2 rounded-md border border-cyan-500/50 bg-cyan-500/10 px-4 py-2 text-xs font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20 focus-visible:outline-2 focus-visible:outline-cyan-400 whitespace-nowrap"
                 >
                   {isEn
                     ? 'Switch to bounded interval [0, 3]'
@@ -134,66 +137,75 @@ export function VariationTableViewport({
   }
 
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-900/70">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Primary View Mode Switcher: Standard Table vs Interactive y = m Intersection */}
-          <div className="flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                viewMode === 'table'
-                  ? 'bg-cyan-600/25 text-cyan-100'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-              {isEn ? 'Variation Table (SVG)' : 'Bảng biến thiên (SVG)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('intersection')}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                viewMode === 'intersection'
-                  ? 'bg-orange-500/25 text-orange-200'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <GitCommitHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              {isEn ? 'Line Intersection y = m' : 'Tương giao y = m'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('graphing')}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                viewMode === 'graphing'
-                  ? 'bg-emerald-600/25 text-emerald-100'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <LineChart className="h-3.5 w-3.5" aria-hidden="true" />
-              {isEn ? 'Function Graph' : 'Đồ thị hàm số'}
-            </button>
-          </div>
-
-          {viewMode === 'table' && (
-            <span className="text-xs text-slate-400 font-mono tabular-nums whitespace-nowrap">
-              {svgOutput.width} × {svgOutput.height} px
-            </span>
-          )}
+    <section className="border border-slate-800 rounded-lg bg-[#0b1120]/80">
+      {/* Unified Tabs Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 sm:px-4">
+        <div
+          className="flex items-center overflow-x-auto math-scroll -mb-px"
+          role="tablist"
+          aria-label={isEn ? 'Visualization modes' : 'Chế độ hiển thị'}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'table'}
+            onClick={() => setViewMode('table')}
+            className={`inline-flex min-h-[46px] items-center gap-1.5 border-b-2 px-3 sm:px-4 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
+              viewMode === 'table'
+                ? 'border-cyan-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Table2 className="h-4 w-4" aria-hidden="true" />
+            {isEn ? 'Variation Table' : 'Bảng biến thiên'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'intersection'}
+            onClick={() => setViewMode('intersection')}
+            className={`inline-flex min-h-[46px] items-center gap-1.5 border-b-2 px-3 sm:px-4 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
+              viewMode === 'intersection'
+                ? 'border-cyan-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <GitCommitHorizontal className="h-4 w-4" aria-hidden="true" />
+            {isEn ? 'Intersection y = m' : 'Tương giao y = m'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'graphing'}
+            onClick={() => setViewMode('graphing')}
+            className={`inline-flex min-h-[46px] items-center gap-1.5 border-b-2 px-3 sm:px-4 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-cyan-400 ${
+              viewMode === 'graphing'
+                ? 'border-cyan-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <LineChart className="h-4 w-4" aria-hidden="true" />
+            {isEn ? 'Function Graph' : 'Đồ thị hàm số'}
+          </button>
         </div>
 
+        {viewMode === 'table' && (
+          <span className="hidden sm:inline text-xs text-slate-400 font-mono tabular-nums whitespace-nowrap">
+            {svgOutput.width} × {svgOutput.height} px
+          </span>
+        )}
+      </div>
+
+      {/* Compact Action Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 px-3 sm:px-4 py-2.5 bg-slate-950/35">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Undefined domain display toggle (standard table mode) */}
           {viewMode === 'table' && (
-            <div className="flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
+            <div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
               <button
                 type="button"
                 onClick={() => onChangeDomainMode('split')}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                  domainMode === 'split' ? 'bg-cyan-600/25 text-cyan-200' : 'text-slate-400 hover:text-slate-200'
+                className={`inline-flex min-h-[40px] sm:min-h-[32px] items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  domainMode === 'split' ? 'bg-cyan-600/25 text-cyan-100' : 'text-slate-400 hover:text-slate-200'
                 }`}
                 title={
                   isEn
@@ -202,13 +214,13 @@ export function VariationTableViewport({
                 }
               >
                 <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
-                {isEn ? 'Split Domains' : 'Tách miền'}
+                {isEn ? 'Split' : 'Tách miền'}
               </button>
               <button
                 type="button"
                 onClick={() => onChangeDomainMode('hatched')}
-                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                  domainMode === 'hatched' ? 'bg-emerald-600/25 text-emerald-200' : 'text-slate-400 hover:text-slate-200'
+                className={`inline-flex min-h-[40px] sm:min-h-[32px] items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  domainMode === 'hatched' ? 'bg-cyan-600/25 text-cyan-100' : 'text-slate-400 hover:text-slate-200'
                 }`}
                 title={
                   isEn
@@ -223,11 +235,11 @@ export function VariationTableViewport({
           )}
 
           {/* Theme toggle */}
-          <div className="flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
+          <div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
             <button
               type="button"
               onClick={() => onChangeSvgTheme('dark')}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex min-h-[40px] sm:min-h-[32px] items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 svgTheme === 'dark' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
               }`}
               title={isEn ? 'Technical dark surface' : 'Nền tối kỹ thuật'}
@@ -238,106 +250,131 @@ export function VariationTableViewport({
             <button
               type="button"
               onClick={() => onChangeSvgTheme('light')}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex min-h-[40px] sm:min-h-[32px] items-center gap-1.5 rounded px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 svgTheme === 'light' ? 'bg-white text-slate-900' : 'text-slate-400 hover:text-slate-200'
               }`}
               title={isEn ? 'Academic print light surface' : 'Nền sáng in tài liệu'}
             >
               <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-              {isEn ? 'Print Light' : 'In học thuật'}
+              {isEn ? 'Print' : 'In học thuật'}
             </button>
           </div>
+        </div>
 
-          {viewMode === 'table' && (
-            <>
-              {/* Zoom controls */}
-              <div className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-950 px-1.5 py-0.5">
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                  aria-label={isEn ? 'Zoom out' : 'Thu nhỏ'}
-                >
-                  <ZoomOut className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoom(1)}
-                  className="px-1.5 text-xs font-mono tabular-nums text-slate-300 hover:text-white whitespace-nowrap"
-                  title={isEn ? 'Reset zoom to 100%' : 'Đặt lại tỷ lệ 100%'}
-                >
-                  {Math.round(zoom * 100)}%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))}
-                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                  aria-label={isEn ? 'Zoom in' : 'Phóng to'}
-                >
-                  <ZoomIn className="h-3.5 w-3.5" />
-                </button>
-              </div>
+        {viewMode === 'table' && (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Zoom controls */}
+            <div className="inline-flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
+                className="inline-flex min-h-[40px] min-w-[36px] sm:min-h-[32px] sm:min-w-[30px] items-center justify-center rounded text-slate-300 hover:bg-slate-800 hover:text-white"
+                aria-label={isEn ? 'Zoom out' : 'Thu nhỏ'}
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                className="min-h-[40px] sm:min-h-[32px] px-2 text-xs font-mono tabular-nums text-slate-200 hover:text-white whitespace-nowrap"
+                title={isEn ? 'Reset zoom to 100%' : 'Đặt lại tỷ lệ 100%'}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))}
+                className="inline-flex min-h-[40px] min-w-[36px] sm:min-h-[32px] sm:min-w-[30px] items-center justify-center rounded text-slate-300 hover:bg-slate-800 hover:text-white"
+                aria-label={isEn ? 'Zoom in' : 'Phóng to'}
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
-              {/* Export Actions */}
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isDraft) {
-                      setPendingDraftExport('svg');
-                      return;
-                    }
-                    exportSvgFile(model, svgTheme, domainMode, locale);
-                    setExportNote(isEn ? 'Exported SVG' : 'Đã xuất SVG');
-                    setTimeout(() => setExportNote(null), 2000);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-white whitespace-nowrap"
-                >
-                  <FileCode className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                  SVG
-                </button>
-
-                <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/80">
+            {/* Consolidated Export Menu (SVG / PNG 2x / PNG 4x / TXT) */}
+            <AccessibleMenu
+              align="right"
+              ariaLabel={isEn ? 'Export menu' : 'Menu xuất tệp'}
+              label={
+                <>
+                  <Download className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+                  <span>{isEn ? 'Export' : 'Xuất'}</span>
+                </>
+              }
+            >
+              {(close) => (
+                <div className="flex flex-col gap-0.5">
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
+                      close();
                       if (isDraft) {
+                        setPendingDraftExport('svg');
+                        return;
+                      }
+                      exportSvgFile(model, svgTheme, domainMode, locale);
+                      setExportNote(isEn ? 'Exported SVG' : 'Đã xuất SVG');
+                      setTimeout(() => setExportNote(null), 2000);
+                    }}
+                    className="flex min-h-[44px] sm:min-h-[36px] w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white"
+                  >
+                    <FileCode className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                    <span>{isEn ? 'Export SVG (Vector)' : 'Xuất SVG (Vector)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      close();
+                      if (isDraft) {
+                        setPngScale(2);
                         setPendingDraftExport('png');
                         return;
                       }
-                      void handleExportPng();
+                      void handleExportPng(2);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:text-white whitespace-nowrap"
+                    className="flex min-h-[44px] sm:min-h-[36px] w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white"
                   >
-                    <ImageIcon className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                    PNG
+                    <ImageIcon className="h-4 w-4 text-cyan-300" aria-hidden="true" />
+                    <span>{isEn ? 'Export PNG (2x)' : 'Xuất PNG (2x)'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPngScale((s) => (s === 2 ? 4 : 2))}
-                    className="border-l border-slate-700 px-2 py-1.5 text-xs font-mono text-slate-400 hover:text-slate-100 whitespace-nowrap"
-                    title={isEn ? 'Toggle PNG scale 2x / 4x' : 'Chuyển độ phân giải PNG 2x / 4x'}
+                    role="menuitem"
+                    onClick={() => {
+                      close();
+                      if (isDraft) {
+                        setPngScale(4);
+                        setPendingDraftExport('png');
+                        return;
+                      }
+                      void handleExportPng(4);
+                    }}
+                    className="flex min-h-[44px] sm:min-h-[36px] w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white"
                   >
-                    {pngScale}x
+                    <ImageIcon className="h-4 w-4 text-cyan-300" aria-hidden="true" />
+                    <span>{isEn ? 'Export PNG (4x HD)' : 'Xuất PNG (4x HD)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      close();
+                      exportTxtFile(model, locale);
+                      setExportNote(isEn ? 'Exported TXT' : 'Đã xuất TXT');
+                      setTimeout(() => setExportNote(null), 2000);
+                    }}
+                    className="flex min-h-[44px] sm:min-h-[36px] w-full items-center gap-2.5 rounded px-3 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white"
+                  >
+                    <FileText className="h-4 w-4 text-slate-300" aria-hidden="true" />
+                    <span>{isEn ? 'Export Report (TXT)' : 'Xuất báo cáo (TXT)'}</span>
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    exportTxtFile(model, locale);
-                    setExportNote(isEn ? 'Exported TXT' : 'Đã xuất TXT');
-                    setTimeout(() => setExportNote(null), 2000);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:text-white whitespace-nowrap"
-                >
-                  <FileText className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                  TXT
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+              )}
+            </AccessibleMenu>
+          </div>
+        )}
       </div>
 
       {isDraft && (
@@ -371,7 +408,7 @@ export function VariationTableViewport({
             <button
               type="button"
               onClick={() => setPendingDraftExport(null)}
-              className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:text-white"
+              className="min-h-[44px] sm:min-h-[34px] rounded border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300 hover:text-white"
             >
               {isEn ? 'Cancel' : 'Hủy'}
             </button>
@@ -385,10 +422,10 @@ export function VariationTableViewport({
                   setExportNote(isEn ? 'Exported draft SVG (watermarked)' : 'Đã xuất bản nháp SVG (có watermark)');
                   setTimeout(() => setExportNote(null), 2500);
                 } else {
-                  void handleExportPng();
+                  void handleExportPng(pngScale);
                 }
               }}
-              className="rounded bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-500"
+              className="min-h-[44px] sm:min-h-[34px] rounded bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-500"
             >
               {isEn ? 'Confirm Draft Export' : 'Xác nhận xuất bản nháp'}
             </button>
@@ -397,14 +434,14 @@ export function VariationTableViewport({
       )}
 
       {exportNote && viewMode === 'table' && (
-        <div className="border-b border-slate-800 bg-emerald-950/30 px-4 py-1.5 text-xs text-emerald-300 flex items-center gap-2">
+        <div className="border-b border-slate-800 bg-cyan-950/30 px-4 py-2 text-xs text-cyan-200 flex items-center gap-2">
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{exportNote}</span>
         </div>
       )}
 
       {viewMode === 'table' ? (
-        <div className="overflow-x-auto p-4">
+        <div className="overflow-x-auto p-4 sm:p-6">
           <div
             className="mx-auto transition-[width]"
             style={{
