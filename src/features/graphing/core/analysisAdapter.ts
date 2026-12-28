@@ -6,6 +6,7 @@ import {
   PointClassificationType,
 } from '../../../engine/types';
 import { compileEngineAstFloat64 } from './expression';
+import { BigDValue, evalEngineAstDecimal } from './highPrecision';
 
 export interface FrozenDomainSpan {
   readonly left: number;
@@ -38,6 +39,8 @@ export interface FrozenGraphMarker {
   readonly kind: GraphMarkerKind;
   readonly x: number;
   readonly y: number;
+  readonly xDecimal?: string;
+  readonly yDecimal?: string;
   readonly label: string;
   readonly detail: string;
 }
@@ -51,6 +54,7 @@ export interface FrozenGraphModel {
   readonly periodNumeric?: number;
   readonly domainSpans: readonly FrozenDomainSpan[];
   readonly evalY: ((x: number) => number) | null;
+  readonly evalYDecimal: ((x: BigDValue) => BigDValue | null) | null;
   readonly asymptotes: readonly FrozenGraphAsymptote[];
   readonly markers: readonly FrozenGraphMarker[];
 }
@@ -176,6 +180,13 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
     rawEval && spans.length > 0
       ? (x: number) => (isInDomainSpans(x, spans) ? rawEval(x) : NaN)
       : rawEval;
+  const astForDec = model.ast ?? null;
+  const evalYDecimal =
+    astForDec && spans.length > 0
+      ? (x: BigDValue) => (isInDomainSpans(x.toNumber(), spans) ? evalEngineAstDecimal(astForDec, x) : null)
+      : astForDec
+        ? (x: BigDValue) => evalEngineAstDecimal(astForDec, x)
+        : null;
 
   const asymptotes: FrozenGraphAsymptote[] = model.asymptotes.map((a) => {
     const parsed = parseAsymptoteEvaluator(a.equationRaw, a.type === 'vertical');
@@ -212,6 +223,8 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
           kind: 'removable_hole',
           x: pt.xNumeric,
           y: yHole,
+          xDecimal: pt.xDecimal,
+          yDecimal: pt.leftLimit?.kind === 'finite' ? pt.leftLimit.decimalStr : pt.rightLimit?.kind === 'finite' ? pt.rightLimit.decimalStr : undefined,
           label: `(${pt.alias ?? pt.xDecimal})`,
           detail: `${pt.xExact?.unicode ?? pt.xDecimal}`,
         });
@@ -227,6 +240,8 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
         kind,
         x: pt.xNumeric,
         y: pt.fValue.numeric,
+        xDecimal: pt.xDecimal,
+        yDecimal: pt.fValue.decimalStr,
         label: `(${xTxt}; ${yTxt})`,
         detail: `x = ${pt.xExact?.unicode ?? pt.xDecimal}, y = ${pt.fValue.exact?.unicode ?? pt.fValue.decimalStr}`,
       });
@@ -238,12 +253,21 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
           : pt.rightLimit?.kind === 'finite' && typeof pt.rightLimit.numeric === 'number'
             ? pt.rightLimit.numeric
             : NaN;
+      const yDecStr = pt.fExists && pt.fValue
+        ? pt.fValue.decimalStr
+        : pt.leftLimit?.kind === 'finite'
+          ? pt.leftLimit.decimalStr
+          : pt.rightLimit?.kind === 'finite'
+            ? pt.rightLimit.decimalStr
+            : undefined;
       if (Number.isFinite(yVal)) {
         pushUniqueMarker({
           id: `bnd_${pt.id}`,
           kind: pt.fExists ? 'endpoint_closed' : 'endpoint_open',
           x: pt.xNumeric,
           y: yVal,
+          xDecimal: pt.xDecimal,
+          yDecimal: yDecStr,
           label: `(${pt.xExact?.unicode ?? pt.xDecimal})`,
           detail: `Boundary x = ${pt.xExact?.unicode ?? pt.xDecimal}`,
         });
@@ -260,6 +284,8 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
         kind: 'x_intercept',
         x: r.xNumeric,
         y: 0,
+        xDecimal: r.xDecimal,
+        yDecimal: '0',
         label: r.xExact?.unicode ?? r.xDecimal,
         detail: `f(x) = 0 at x = ${r.xExact?.unicode ?? r.xDecimal}`,
       });
@@ -275,6 +301,7 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
         kind: 'y_intercept',
         x: 0,
         y: y0,
+        xDecimal: '0',
         label: `(0; ${Number(y0.toFixed(3))})`,
         detail: `f(0) = ${Number(y0.toFixed(6))}`,
       });
@@ -301,6 +328,7 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
     periodNumeric: model.periodicity.periodNumeric,
     domainSpans: spans,
     evalY,
+    evalYDecimal,
     asymptotes,
     markers,
   });

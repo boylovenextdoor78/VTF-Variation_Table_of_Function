@@ -1,4 +1,4 @@
-import { generateAxisTicks } from '../core/ticks';
+import { generateAxisSubdivisions } from '../core/ticks';
 import { AxisOptions, GraphTheme, GraphViewport, PointerHoverState } from '../core/types';
 import { worldToScreen } from '../core/viewport';
 
@@ -86,51 +86,45 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
   ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, width, height);
 
-  const xTicks = generateAxisTicks(viewport.xMin, viewport.xMax, width, {
+  const xSub = generateAxisSubdivisions(viewport.xMin, viewport.xMax, width, axisOptions.gridDivision, {
     targetSpacingPx: 82,
     trigPi: axisOptions.trigTicks,
   });
-  const yTicks = generateAxisTicks(viewport.yMin, viewport.yMax, height, {
+  const ySub = generateAxisSubdivisions(viewport.yMin, viewport.yMax, height, axisOptions.gridDivision, {
     targetSpacingPx: 72,
     trigPi: false,
   });
 
-  // 2. Minor grid
-  if (axisOptions.showGrid && axisOptions.showMinorGrid) {
-    ctx.strokeStyle = palette.minorGrid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (const xv of xTicks.minor) {
-      const sx = Math.round(worldToScreen(xv, 0, viewport, width, height).x) + 0.5;
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, height);
-    }
-    for (const yv of yTicks.minor) {
-      const sy = Math.round(worldToScreen(0, yv, viewport, width, height).y) + 0.5;
-      ctx.moveTo(0, sy);
-      ctx.lineTo(width, sy);
-    }
-    ctx.stroke();
-  }
+  // Grid line styles fading per hierarchy level: 0 = unit, 1 = 1/2, 2 = 1/4, 3 = 1/8, 4 = 1/16
+  const gridAlphas = theme === 'dark'
+    ? [0.22, 0.15, 0.105, 0.07, 0.048]
+    : [0.19, 0.13, 0.09, 0.06, 0.04];
+  const gridRgb = theme === 'dark' ? '148, 163, 184' : '15, 23, 42';
+  const gridWidths = [1, 0.9, 0.85, 0.75, 0.7];
 
-  // 3. Major grid
+  // 2–3. Hierarchical grid (drawn from finest to coarsest so unit lines stay crisp)
   if (axisOptions.showGrid) {
-    ctx.strokeStyle = palette.majorGrid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (const t of xTicks.major) {
-      if (t.isZero && axisOptions.showAxes) continue;
-      const sx = Math.round(worldToScreen(t.value, 0, viewport, width, height).x) + 0.5;
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, height);
+    for (let lvl = 4; lvl >= 0; lvl--) {
+      if (lvl > 0 && !axisOptions.showMinorGrid) continue;
+      const xLines = xSub.ticks.filter((t) => t.level === lvl && !(lvl === 0 && t.isZero && axisOptions.showAxes));
+      const yLines = ySub.ticks.filter((t) => t.level === lvl && !(lvl === 0 && t.isZero && axisOptions.showAxes));
+      if (xLines.length === 0 && yLines.length === 0) continue;
+
+      ctx.strokeStyle = `rgba(${gridRgb}, ${gridAlphas[lvl]})`;
+      ctx.lineWidth = gridWidths[lvl];
+      ctx.beginPath();
+      for (const t of xLines) {
+        const sx = Math.round(worldToScreen(t.value, 0, viewport, width, height).x) + 0.5;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, height);
+      }
+      for (const t of yLines) {
+        const sy = Math.round(worldToScreen(0, t.value, viewport, width, height).y) + 0.5;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(width, sy);
+      }
+      ctx.stroke();
     }
-    for (const t of yTicks.major) {
-      if (t.isZero && axisOptions.showAxes) continue;
-      const sy = Math.round(worldToScreen(0, t.value, viewport, width, height).y) + 0.5;
-      ctx.moveTo(0, sy);
-      ctx.lineTo(width, sy);
-    }
-    ctx.stroke();
   }
 
   const origin = worldToScreen(0, 0, viewport, width, height);
@@ -139,7 +133,7 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
   const axisX = Math.round(origin.x) + 0.5;
   const axisY = Math.round(origin.y) + 0.5;
 
-  // 4. Coordinate axes + arrows + ticks
+  // 4. Coordinate axes + arrows + hierarchical ticks (shorter & fainter per level)
   if (axisOptions.showAxes) {
     ctx.strokeStyle = palette.axis;
     ctx.lineWidth = 1.5;
@@ -161,27 +155,35 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
       drawArrowHead(ctx, axisX, 1, 0, -1, palette.axis);
     }
 
-    // Tick marks along visible axes
-    ctx.strokeStyle = palette.tick;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    if (xAxisVisible) {
-      for (const t of xTicks.major) {
-        if (t.isZero) continue;
-        const sx = Math.round(worldToScreen(t.value, 0, viewport, width, height).x) + 0.5;
-        ctx.moveTo(sx, axisY - 3.5);
-        ctx.lineTo(sx, axisY + 3.5);
+    const tickHalfLen = [5.5, 4.2, 3.2, 2.3, 1.6];
+    const tickAlphas = theme === 'dark'
+      ? [0.95, 0.72, 0.55, 0.42, 0.30]
+      : [0.92, 0.70, 0.54, 0.40, 0.28];
+    const tickRgb = theme === 'dark' ? '203, 213, 225' : '51, 65, 85';
+
+    for (let lvl = 4; lvl >= 0; lvl--) {
+      const half = tickHalfLen[lvl];
+      ctx.strokeStyle = `rgba(${tickRgb}, ${tickAlphas[lvl]})`;
+      ctx.lineWidth = lvl === 0 ? 1.15 : 0.9;
+      ctx.beginPath();
+      if (xAxisVisible) {
+        for (const t of xSub.ticks) {
+          if (t.isZero || t.level !== lvl) continue;
+          const sx = Math.round(worldToScreen(t.value, 0, viewport, width, height).x) + 0.5;
+          ctx.moveTo(sx, axisY - half);
+          ctx.lineTo(sx, axisY + half);
+        }
       }
-    }
-    if (yAxisVisible) {
-      for (const t of yTicks.major) {
-        if (t.isZero) continue;
-        const sy = Math.round(worldToScreen(0, t.value, viewport, width, height).y) + 0.5;
-        ctx.moveTo(axisX - 3.5, sy);
-        ctx.lineTo(axisX + 3.5, sy);
+      if (yAxisVisible) {
+        for (const t of ySub.ticks) {
+          if (t.isZero || t.level !== lvl) continue;
+          const sy = Math.round(worldToScreen(0, t.value, viewport, width, height).y) + 0.5;
+          ctx.moveTo(axisX - half, sy);
+          ctx.lineTo(axisX + half, sy);
+        }
       }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 
   // 5. Labels (pinned smoothly near edge when axis scrolls off-screen)
@@ -200,7 +202,7 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    for (const t of xTicks.major) {
+    for (const t of xSub.major) {
       if (t.isZero) continue;
       const sx = worldToScreen(t.value, 0, viewport, width, height).x;
       if (sx < 22 || sx > width - 24) continue;
@@ -227,7 +229,7 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
         : 'right';
     ctx.textBaseline = 'middle';
 
-    for (const t of yTicks.major) {
+    for (const t of ySub.major) {
       if (t.isZero) continue;
       const sy = worldToScreen(0, t.value, viewport, width, height).y;
       if (sy < 18 || sy > height - 18) continue;

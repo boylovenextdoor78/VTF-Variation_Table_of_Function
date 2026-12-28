@@ -9,6 +9,10 @@ export interface GraphViewport {
   yMax: number;
 }
 
+export type GridDivision = 1 | 2 | 4 | 8 | 16;
+
+export const GRID_DIVISIONS: readonly GridDivision[] = [1, 2, 4, 8, 16];
+
 export interface AxisOptions {
   showGrid: boolean;
   showMinorGrid: boolean;
@@ -16,6 +20,7 @@ export interface AxisOptions {
   showLabels: boolean;
   lockAspectRatio: boolean;
   trigTicks: boolean;
+  gridDivision: GridDivision;
 }
 
 export interface Mode1OverlayOptions {
@@ -32,6 +37,7 @@ export interface StudioCurveItem {
   color: string;
   visible: boolean;
   lineStyle: 'solid' | 'dashed';
+  showPoints?: boolean;
 }
 
 export interface PointerHoverState {
@@ -62,6 +68,7 @@ export const DEFAULT_AXIS_OPTIONS: AxisOptions = {
   showLabels: true,
   lockAspectRatio: true,
   trigTicks: false,
+  gridDivision: 1,
 };
 
 export const DEFAULT_MODE1_OVERLAYS: Mode1OverlayOptions = {
@@ -71,6 +78,8 @@ export const DEFAULT_MODE1_OVERLAYS: Mode1OverlayOptions = {
   showLineM: false,
   mValue: 0,
 };
+
+export const MAX_STUDIO_CURVES = 3;
 
 export const STUDIO_COLORS = [
   '#22d3ee',

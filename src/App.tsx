@@ -3,7 +3,6 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  ChevronDown,
   Copy,
   FlaskConical,
   Globe,
@@ -12,7 +11,6 @@ import {
   Loader2,
   Play,
   Search,
-  SlidersHorizontal,
   Square,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -364,7 +362,6 @@ export default function App() {
   const [isSpecOpen, setIsSpecOpen] = useState(false);
   const [isDraftExportConfirmOpen, setIsDraftExportConfirmOpen] = useState(false);
   const [isDonateOpen, setIsDonateOpen] = useState(false);
-  const [isOptionsOpen, setIsOptionsOpen] = useState(false);
   const [presetSearch, setPresetSearch] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -827,28 +824,6 @@ export default function App() {
     return studyRange.aInclusive === opt.aIncl;
   };
 
-  const liveStudyPreview = useMemo(() => {
-    if (studyRange.mode === 'auto_real') {
-      return isEn ? 'ℝ = ]−∞, +∞[' : 'ℝ = (−∞; +∞)';
-    }
-    const sep = isEn ? ', ' : '; ';
-    const lB =
-      studyRange.mode === 'left_unbounded'
-        ? isEn
-          ? ']'
-          : '('
-        : getBracketGlyph('left', studyRange.aInclusive, resolvedLocale);
-    const rB =
-      studyRange.mode === 'right_unbounded'
-        ? isEn
-          ? '['
-          : ')'
-        : getBracketGlyph('right', studyRange.bInclusive, resolvedLocale);
-    const aPart = studyRange.mode === 'left_unbounded' ? '−∞' : studyRange.aText.trim() || 'a';
-    const bPart = studyRange.mode === 'right_unbounded' ? '+∞' : studyRange.bText.trim() || 'b';
-    return `${lB}${aPart}${sep}${bPart}${rB}`;
-  }, [studyRange, isEn, resolvedLocale]);
-
   const filteredPresets = useMemo(() => {
     const q = presetSearch.trim().toLowerCase();
     if (!q) return presets;
@@ -1006,91 +981,164 @@ export default function App() {
         )}
 
         {/* 1. Primary Input Band */}
-        <section className="space-y-3 border-b border-slate-800 pb-5">
-          <div className="flex flex-col gap-2.5 md:flex-row md:items-stretch">
-            <div className="flex flex-1 min-w-0 items-center rounded-md border border-slate-700 bg-slate-950 focus-within:border-cyan-400 transition-colors">
-              <label
-                htmlFor="vtfs-formula-input"
-                className="pl-3.5 pr-2 font-mono text-sm font-medium text-slate-400 select-none whitespace-nowrap shrink-0"
-              >
-                f(x) =
-              </label>
-              <input
-                ref={formulaInputRef}
-                id="vtfs-formula-input"
-                type="text"
-                value={formulaInput}
-                onChange={(e) => setFormulaInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAnalyze();
-                }}
-                placeholder={isEn ? 'e.g. (6x^3 - 9x - 3)/(x - 1)' : 'Ví dụ: (6x^3 - 9x - 3)/(x - 1)'}
-                className="min-h-[48px] w-full min-w-0 bg-transparent pr-3.5 font-mono text-sm sm:text-base text-white placeholder:text-slate-500 focus:outline-none"
-                spellCheck={false}
-                autoComplete="off"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={!boundsValidation.valid}
-                onClick={handleAnalyze}
-                className="inline-flex min-h-[48px] flex-1 md:flex-initial items-center justify-center gap-2 rounded-md bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-cyan-400 whitespace-nowrap"
-              >
-                {isAnalyzing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                )}
-                {isAnalyzing
-                  ? isEn
-                    ? 'Analyzing…'
-                    : 'Đang phân tích…'
-                  : isEn
-                    ? 'Analyze'
-                    : 'Phân tích'}
-              </button>
-
-              {isAnalyzing && (
-                <button
-                  type="button"
-                  onClick={() => cancelRunningAnalysis(true)}
-                  className="inline-flex min-h-[48px] items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-600/20 px-4 py-2.5 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-600/30 whitespace-nowrap"
-                >
-                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                  {isEn ? 'Cancel' : 'Hủy'}
-                </button>
-              )}
-            </div>
+        <section className="space-y-3 border-b border-slate-800 pb-5 min-w-0">
+          {/* Row 1: Full-width f(x) input */}
+          <div className="flex w-full min-w-0 items-center rounded-md border border-slate-700 bg-slate-950 focus-within:border-cyan-400 transition-colors">
+            <label
+              htmlFor="vtfs-formula-input"
+              className="pl-3.5 pr-2 font-mono text-sm font-medium text-slate-400 select-none whitespace-nowrap shrink-0"
+            >
+              f(x) =
+            </label>
+            <input
+              ref={formulaInputRef}
+              id="vtfs-formula-input"
+              type="text"
+              value={formulaInput}
+              onChange={(e) => setFormulaInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAnalyze();
+              }}
+              placeholder={isEn ? 'e.g. (6x^3 - 9x - 3)/(x - 1)' : 'Ví dụ: (6x^3 - 9x - 3)/(x - 1)'}
+              className="min-h-[48px] w-full min-w-0 bg-transparent pr-3.5 font-mono text-sm sm:text-base text-white placeholder:text-slate-500 focus:outline-none"
+              spellCheck={false}
+              autoComplete="off"
+            />
           </div>
 
-          {/* Quick Math Symbols + Collapsed Presets & Options */}
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap gap-1.5" aria-label={isEn ? 'Quick symbols' : 'Chèn nhanh ký hiệu'}>
-              {[
-                { lbl: '√()', val: 'sqrt()' },
-                { lbl: '|·|', val: 'abs()' },
-                { lbl: 'x²', val: '^2' },
-                { lbl: 'π', val: 'pi' },
-                { lbl: 'ln()', val: 'ln()' },
-                { lbl: 'sin()', val: 'sin()' },
-                { lbl: 'cos()', val: 'cos()' },
-                { lbl: 'tan()', val: 'tan()' },
-              ].map((b) => (
-                <button
-                  key={b.lbl}
-                  type="button"
-                  onClick={() => insertToken(b.val)}
-                  className="min-h-[44px] sm:min-h-[34px] min-w-[44px] sm:min-w-[38px] rounded border border-slate-800 bg-slate-950 px-2.5 font-mono text-xs text-slate-300 transition-colors hover:border-cyan-500/60 hover:text-white"
-                >
-                  {b.lbl}
-                </button>
-              ))}
+          {/* Row 2: Quick math symbols directly beneath f(x) */}
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            aria-label={isEn ? 'Quick symbols' : 'Chèn nhanh ký hiệu'}
+          >
+            {[
+              { lbl: '√', val: 'sqrt()' },
+              { lbl: '|·|', val: 'abs()' },
+              { lbl: 'x²', val: '^2' },
+              { lbl: 'π', val: 'pi' },
+              { lbl: 'ln', val: 'ln()' },
+              { lbl: 'sin', val: 'sin()' },
+              { lbl: 'cos', val: 'cos()' },
+              { lbl: 'tan', val: 'tan()' },
+            ].map((b) => (
+              <button
+                key={b.lbl}
+                type="button"
+                onClick={() => insertToken(b.val)}
+                className="min-h-[40px] sm:min-h-[34px] min-w-[40px] sm:min-w-[40px] rounded border border-slate-800 bg-slate-950 px-2.5 font-mono text-xs text-slate-300 transition-colors hover:border-cyan-500/60 hover:text-white"
+              >
+                {b.lbl}
+              </button>
+            ))}
+          </div>
+
+          {/* Row 3: Compact Study Domain (180-220px) + Precision (same size) + inline a,b + Actions */}
+          <div className="flex flex-wrap items-end gap-2.5 pt-1 min-w-0">
+            {/* Study Domain (~200px) */}
+            <div className="w-[calc(50%-5px)] sm:w-[200px] min-w-0 space-y-1">
+              <label htmlFor="vtfs-domain-select" className="block text-[11px] font-medium text-slate-400 truncate">
+                {isEn ? 'Study domain' : 'Miền khảo sát'}
+              </label>
+              <select
+                id="vtfs-domain-select"
+                value={selectedRangeOptionKey}
+                onChange={(e) => handleSelectRangeKey(e.target.value)}
+                className="h-[40px] sm:h-[38px] w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none cursor-pointer"
+              >
+                {studyRangeOptions.map((opt) => (
+                  <option key={opt.key} value={opt.key} className="bg-[#0b1120] text-slate-100">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Collapsed Presets Selector (with search & scroll) */}
+            {/* Precision (same height & matching compact width) */}
+            <div className="w-[calc(50%-5px)] sm:w-[160px] min-w-0 space-y-1">
+              <label htmlFor="vtfs-precision-select" className="block text-[11px] font-medium text-slate-400 truncate">
+                {isEn ? 'Precision' : 'Độ chính xác'}
+              </label>
+              <select
+                id="vtfs-precision-select"
+                value={precision}
+                onChange={(e) => setPrecision(Number(e.target.value) as PrecisionLevel)}
+                className="h-[40px] sm:h-[38px] w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none cursor-pointer"
+              >
+                {([25, 50, 100, 200] as PrecisionLevel[]).map((p) => (
+                  <option key={p} value={p} className="bg-[#0b1120] text-slate-100">
+                    {p} {isEn ? 'digits' : 'chữ số'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Inline bounds a, b right next to Miền khảo sát & Độ chính xác */}
+            {studyRange.mode !== 'auto_real' && (
+              <div className="flex flex-wrap items-end gap-2 w-full sm:w-auto min-w-0">
+                {studyRange.mode !== 'left_unbounded' && (
+                  <div className="w-[calc(50%-4px)] sm:w-[136px] min-w-0 space-y-1">
+                    <label htmlFor="vtfs-bound-a" className="block text-[11px] font-medium text-slate-400">
+                      {isEn ? 'Bound a' : 'Cận a'}
+                    </label>
+                    <div className="flex h-[40px] sm:h-[38px] items-center rounded-md border border-slate-700 bg-slate-950 focus-within:border-cyan-400 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setStudyRange((s) => ({ ...s, aInclusive: !s.aInclusive }))}
+                        className="h-full w-9 shrink-0 border-r border-slate-700 font-mono text-xs font-bold text-cyan-300 hover:bg-slate-800 transition-colors"
+                        title={isEn ? 'Toggle [ / ] bracket' : 'Đổi ngoặc [ ↔ ('}
+                      >
+                        {getBracketGlyph('left', studyRange.aInclusive, resolvedLocale)}
+                      </button>
+                      <input
+                        id="vtfs-bound-a"
+                        type="text"
+                        value={studyRange.aText}
+                        onChange={(e) => setStudyRange((s) => ({ ...s, aText: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAnalyze();
+                        }}
+                        placeholder="-1"
+                        className="h-full w-full min-w-0 bg-transparent px-2 font-mono text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                        spellCheck={false}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {studyRange.mode !== 'right_unbounded' && (
+                  <div className="w-[calc(50%-4px)] sm:w-[136px] min-w-0 space-y-1">
+                    <label htmlFor="vtfs-bound-b" className="block text-[11px] font-medium text-slate-400">
+                      {isEn ? 'Bound b' : 'Cận b'}
+                    </label>
+                    <div className="flex h-[40px] sm:h-[38px] items-center rounded-md border border-slate-700 bg-slate-950 focus-within:border-cyan-400 overflow-hidden">
+                      <input
+                        id="vtfs-bound-b"
+                        type="text"
+                        value={studyRange.bText}
+                        onChange={(e) => setStudyRange((s) => ({ ...s, bText: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAnalyze();
+                        }}
+                        placeholder="1"
+                        className="h-full w-full min-w-0 bg-transparent px-2 font-mono text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setStudyRange((s) => ({ ...s, bInclusive: !s.bInclusive }))}
+                        className="h-full w-9 shrink-0 border-l border-slate-700 font-mono text-xs font-bold text-cyan-300 hover:bg-slate-800 transition-colors"
+                        title={isEn ? 'Toggle ] / [ bracket' : 'Đổi ngoặc ] ↔ )'}
+                      >
+                        {getBracketGlyph('right', studyRange.bInclusive, resolvedLocale)}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Presets + Analyze action group */}
+            <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto pt-1 sm:pt-0">
               <AccessibleMenu
                 align="left"
                 panelClassName="w-[min(360px,calc(100vw-32px))] p-2"
@@ -1098,7 +1146,7 @@ export default function App() {
                 label={
                   <>
                     <ListFilter className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                    <span>{isEn ? 'Reference Cases' : 'Mẫu kiểm chứng'}</span>
+                    <span>{isEn ? 'Presets' : 'Mẫu kiểm chứng'}</span>
                   </>
                 }
               >
@@ -1114,7 +1162,7 @@ export default function App() {
                         value={presetSearch}
                         onChange={(e) => setPresetSearch(e.target.value)}
                         placeholder={isEn ? 'Search cases…' : 'Tìm kiếm mẫu…'}
-                        className="min-h-[44px] sm:min-h-[36px] w-full rounded border border-slate-700 bg-slate-950 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                        className="min-h-[40px] sm:min-h-[36px] w-full rounded border border-slate-700 bg-slate-950 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                         aria-label={isEn ? 'Filter reference cases' : 'Lọc mẫu kiểm chứng'}
                       />
                     </div>
@@ -1149,199 +1197,40 @@ export default function App() {
                 )}
               </AccessibleMenu>
 
-              {/* Collapsed Options Toggle (Domain & Precision) */}
               <button
                 type="button"
-                aria-expanded={isOptionsOpen}
-                aria-controls="vtfs-options-panel"
-                onClick={() => setIsOptionsOpen((v) => !v)}
-                className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-cyan-400 ${
-                  isOptionsOpen
-                    ? 'border-cyan-500/70 bg-cyan-500/10 text-cyan-100'
-                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-white'
-                }`}
+                disabled={!boundsValidation.valid}
+                onClick={handleAnalyze}
+                className="inline-flex h-[40px] sm:h-[38px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-md bg-cyan-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-cyan-400 whitespace-nowrap"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                <span>{isEn ? 'Options' : 'Tùy chọn'}</span>
-                <span className="font-mono text-[11px] text-slate-300 border-l border-slate-700 pl-2 max-w-[140px] truncate">
-                  {liveStudyPreview} · {precision}
-                </span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${isOptionsOpen ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
+                {isAnalyzing ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                )}
+                {isAnalyzing
+                  ? isEn
+                    ? 'Analyzing…'
+                    : 'Đang phân tích…'
+                  : isEn
+                    ? 'Analyze'
+                    : 'Phân tích'}
               </button>
+
+              {isAnalyzing && (
+                <button
+                  type="button"
+                  onClick={() => cancelRunningAnalysis(true)}
+                  className="inline-flex h-[40px] sm:h-[38px] items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-600/20 px-4 text-sm font-semibold text-amber-200 transition-colors hover:bg-amber-600/30 whitespace-nowrap"
+                >
+                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                  {isEn ? 'Cancel' : 'Hủy'}
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Collapsible Domain & Precision Panel (CLOSED by default) */}
-          {isOptionsOpen && (
-            <div
-              id="vtfs-options-panel"
-              className="mt-2 rounded-md border border-slate-800 bg-[#0b1120] p-4 space-y-4"
-            >
-              <div className="grid gap-4 sm:grid-cols-[1fr_180px]">
-                {/* Study Domain Dropdown */}
-                <div className="space-y-1.5">
-                  <label htmlFor="vtfs-domain-select" className="block text-xs font-medium text-slate-200">
-                    {isEn ? 'Study Domain & Interval' : 'Miền khảo sát & vẽ bảng'}
-                  </label>
-                  <select
-                    id="vtfs-domain-select"
-                    value={selectedRangeOptionKey}
-                    onChange={(e) => handleSelectRangeKey(e.target.value)}
-                    className="min-h-[44px] sm:min-h-[38px] w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none cursor-pointer"
-                  >
-                    {studyRangeOptions.map((opt) => (
-                      <option key={opt.key} value={opt.key} className="bg-[#0b1120] text-slate-100">
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Numerical Precision Dropdown */}
-                <div className="space-y-1.5">
-                  <label htmlFor="vtfs-precision-select" className="block text-xs font-medium text-slate-200">
-                    {isEn ? 'Precision' : 'Độ chính xác'}
-                  </label>
-                  <select
-                    id="vtfs-precision-select"
-                    value={precision}
-                    onChange={(e) => setPrecision(Number(e.target.value) as PrecisionLevel)}
-                    className="min-h-[44px] sm:min-h-[38px] w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none cursor-pointer"
-                  >
-                    {([25, 50, 100, 200] as PrecisionLevel[]).map((p) => (
-                      <option key={p} value={p} className="bg-[#0b1120] text-slate-100">
-                        {p} {isEn ? 'digits' : 'chữ số'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {studyRange.mode !== 'auto_real' && (
-                <div className="space-y-2 border-t border-slate-800/80 pt-3">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {/* Left endpoint */}
-                    <div className="space-y-1">
-                      <label className="block text-xs text-slate-300">
-                        {studyRange.mode === 'left_unbounded'
-                          ? isEn
-                            ? 'Left end (fixed open)'
-                            : 'Đầu trái (vô cực mở)'
-                          : isEn
-                            ? 'Lower bound a'
-                            : 'Cận trái a'}
-                      </label>
-                      {studyRange.mode === 'left_unbounded' ? (
-                        <div className="flex min-h-[44px] sm:min-h-[38px] items-center rounded border border-slate-800 bg-slate-950/60 font-mono text-xs text-slate-300 select-none">
-                          <span className="border-r border-slate-800 px-3 py-2 text-slate-400">
-                            {isEn ? ']' : '('}
-                          </span>
-                          <span className="px-3 py-2 text-cyan-300">−∞</span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center rounded border border-slate-700 bg-slate-950 focus-within:border-cyan-400">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStudyRange((s) => ({ ...s, aInclusive: !s.aInclusive }))
-                            }
-                            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] border-r border-slate-700 font-mono text-sm font-bold text-cyan-300 hover:bg-slate-800 transition-colors"
-                            title={
-                              isEn
-                                ? 'Toggle closed [ or open ] bracket'
-                                : 'Bấm để đổi ngoặc đóng [ ↔ mở ('
-                            }
-                          >
-                            {getBracketGlyph('left', studyRange.aInclusive, resolvedLocale)}
-                          </button>
-                          <input
-                            type="text"
-                            value={studyRange.aText}
-                            onChange={(e) =>
-                              setStudyRange((s) => ({ ...s, aText: e.target.value }))
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleAnalyze();
-                            }}
-                            placeholder="1-2*sqrt(2)"
-                            className="min-h-[44px] sm:min-h-[38px] w-full min-w-0 bg-transparent px-3 font-mono text-xs text-white placeholder:text-slate-500 focus:outline-none"
-                            spellCheck={false}
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Right endpoint */}
-                    <div className="space-y-1">
-                      <label className="block text-xs text-slate-300">
-                        {studyRange.mode === 'right_unbounded'
-                          ? isEn
-                            ? 'Right end (fixed open)'
-                            : 'Đầu phải (vô cực mở)'
-                          : isEn
-                            ? 'Upper bound b'
-                            : 'Cận phải b'}
-                      </label>
-                      {studyRange.mode === 'right_unbounded' ? (
-                        <div className="flex min-h-[44px] sm:min-h-[38px] items-center justify-between rounded border border-slate-800 bg-slate-950/60 font-mono text-xs text-slate-300 select-none">
-                          <span className="px-3 py-2 text-cyan-300">+∞</span>
-                          <span className="border-l border-slate-800 px-3 py-2 text-slate-400">
-                            {isEn ? '[' : ')'}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center rounded border border-slate-700 bg-slate-950 focus-within:border-cyan-400">
-                          <input
-                            type="text"
-                            value={studyRange.bText}
-                            onChange={(e) =>
-                              setStudyRange((s) => ({ ...s, bText: e.target.value }))
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleAnalyze();
-                            }}
-                            placeholder="2*pi"
-                            className="min-h-[44px] sm:min-h-[38px] w-full min-w-0 bg-transparent px-3 font-mono text-xs text-white placeholder:text-slate-500 focus:outline-none"
-                            spellCheck={false}
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStudyRange((s) => ({ ...s, bInclusive: !s.bInclusive }))
-                            }
-                            className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] border-l border-slate-700 font-mono text-sm font-bold text-cyan-300 hover:bg-slate-800 transition-colors"
-                            title={
-                              isEn
-                                ? 'Toggle closed ] or open [ bracket'
-                                : 'Bấm để đổi ngoặc đóng ] ↔ mở )'
-                            }
-                          >
-                            {getBracketGlyph('right', studyRange.bInclusive, resolvedLocale)}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <p className="text-[11px] leading-snug text-slate-400">
-                    {isEn
-                      ? 'Click brackets to toggle closed/open. Supports expressions like 1-2*sqrt(2), pi/2.'
-                      : 'Bấm ngoặc để đổi đóng/mở ([ ↔ ( , ] ↔ )). Hỗ trợ biểu thức như 1-2*sqrt(2), pi/2.'}
-                  </p>
-                </div>
-              )}
-
-              {studyRange.mode !== 'auto_real' && !boundsValidation.valid && boundsValidation.error && (
-                <p className="text-xs text-rose-400" role="alert">
-                  {boundsValidation.error}
-                </p>
-              )}
-            </div>
-          )}
-
-          {studyRange.mode !== 'auto_real' && !isOptionsOpen && !boundsValidation.valid && boundsValidation.error && (
+          {studyRange.mode !== 'auto_real' && !boundsValidation.valid && boundsValidation.error && (
             <p className="text-xs text-rose-400" role="alert">
               {boundsValidation.error}
             </p>

@@ -156,3 +156,73 @@ export function zoomViewportAt(
   const candidate: GraphViewport = { xMin, xMax, yMin, yMax };
   return isValidViewport(candidate) ? candidate : vp;
 }
+
+export interface FitPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Computes a viewport that frames all supplied finite points (always including the origin
+ * so both coordinate axes remain visible), with comfortable padding and optional 1:1 aspect
+ * lock that expands rather than clips.
+ */
+export function computeFitViewport(
+  points: readonly FitPoint[],
+  width: number,
+  height: number,
+  lockAspectRatio: boolean,
+  options?: { minSpan?: number; paddingRatio?: number; includeOrigin?: boolean }
+): GraphViewport {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const minSpan = options?.minSpan ?? 4;
+  const paddingRatio = options?.paddingRatio ?? 0.16;
+  const includeOrigin = options?.includeOrigin ?? true;
+
+  let xLo = includeOrigin ? 0 : Infinity;
+  let xHi = includeOrigin ? 0 : -Infinity;
+  let yLo = includeOrigin ? 0 : Infinity;
+  let yHi = includeOrigin ? 0 : -Infinity;
+  let validCount = includeOrigin ? 1 : 0;
+
+  for (const pt of points) {
+    if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+    if (Math.abs(pt.x) > 1e5 || Math.abs(pt.y) > 1e5) continue;
+    if (pt.x < xLo) xLo = pt.x;
+    if (pt.x > xHi) xHi = pt.x;
+    if (pt.y < yLo) yLo = pt.y;
+    if (pt.y > yHi) yHi = pt.y;
+    validCount++;
+  }
+
+  if (validCount === 0 || !Number.isFinite(xLo) || !Number.isFinite(yLo)) {
+    return createDefaultViewport(safeW, safeH);
+  }
+
+  let xSpan = Math.max(minSpan, xHi - xLo);
+  let ySpan = Math.max(minSpan, yHi - yLo);
+  const xCenter = 0.5 * (xLo + xHi);
+  const yCenter = 0.5 * (yLo + yHi);
+
+  xSpan = clampSpan(xSpan * (1 + paddingRatio * 2));
+  ySpan = clampSpan(ySpan * (1 + paddingRatio * 2));
+
+  if (lockAspectRatio) {
+    const aspect = safeW / safeH;
+    if (xSpan / ySpan < aspect) {
+      xSpan = clampSpan(ySpan * aspect);
+    } else {
+      ySpan = clampSpan(xSpan / aspect);
+    }
+  }
+
+  const candidate: GraphViewport = {
+    xMin: xCenter - xSpan * 0.5,
+    xMax: xCenter + xSpan * 0.5,
+    yMin: yCenter - ySpan * 0.5,
+    yMax: yCenter + ySpan * 0.5,
+  };
+  return isValidViewport(candidate) ? candidate : createDefaultViewport(safeW, safeH);
+}
+

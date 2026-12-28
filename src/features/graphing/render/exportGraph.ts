@@ -1,6 +1,7 @@
 import { FrozenGraphModel } from '../core/analysisAdapter';
+import { PlotPointItem } from '../core/pointsAndIntersections';
 import { Polyline2D, sampleExplicitFunction } from '../core/sampler';
-import { generateAxisTicks } from '../core/ticks';
+import { generateAxisSubdivisions } from '../core/ticks';
 import { AxisOptions, GraphTheme, GraphViewport, Mode1OverlayOptions } from '../core/types';
 import { worldToScreen } from '../core/viewport';
 import { renderCoordinatePlane } from './canvasRenderer';
@@ -45,6 +46,8 @@ export interface ExportGraphArgs {
   mode1Overlays: Mode1OverlayOptions;
   mode1Polylines: Polyline2D[];
   studioDrawables: StudioPlotDrawable[];
+  studioSpecialPoints?: PlotPointItem[];
+  intersectionPoints?: PlotPointItem[];
 }
 
 export function buildGraphSvgString(args: ExportGraphArgs): string {
@@ -63,13 +66,23 @@ export function buildGraphSvgString(args: ExportGraphArgs): string {
 
   const isDark = theme === 'dark';
   const bg = isDark ? '#090d16' : '#ffffff';
-  const gridMinor = isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.06)';
-  const gridMajor = isDark ? 'rgba(148,163,184,0.2)' : 'rgba(15,23,42,0.16)';
+  const gridRgb = isDark ? '148,163,184' : '15,23,42';
+  const gridAlphas = isDark ? [0.22, 0.15, 0.105, 0.07, 0.048] : [0.19, 0.13, 0.09, 0.06, 0.04];
+  const gridWidths = [1, 0.9, 0.85, 0.75, 0.7];
+  const tickRgb = isDark ? '203,213,225' : '51,65,85';
+  const tickAlphas = isDark ? [0.95, 0.72, 0.55, 0.42, 0.30] : [0.92, 0.70, 0.54, 0.40, 0.28];
+  const tickHalfLen = [5.5, 4.2, 3.2, 2.3, 1.6];
   const axisCol = isDark ? '#94a3b8' : '#1e293b';
   const labelCol = isDark ? '#cbd5e1' : '#334155';
 
-  const xTicks = generateAxisTicks(viewport.xMin, viewport.xMax, width, { targetSpacingPx: 82, trigPi: axisOptions.trigTicks });
-  const yTicks = generateAxisTicks(viewport.yMin, viewport.yMax, height, { targetSpacingPx: 72 });
+  const xSub = generateAxisSubdivisions(viewport.xMin, viewport.xMax, width, axisOptions.gridDivision, {
+    targetSpacingPx: 82,
+    trigPi: axisOptions.trigTicks,
+  });
+  const ySub = generateAxisSubdivisions(viewport.yMin, viewport.yMax, height, axisOptions.gridDivision, {
+    targetSpacingPx: 72,
+    trigPi: false,
+  });
   const origin = worldToScreen(0, 0, viewport, width, height);
 
   const els: string[] = [];
@@ -78,45 +91,63 @@ export function buildGraphSvgString(args: ExportGraphArgs): string {
   els.push(`<rect width="${width}" height="${height}" fill="${bg}"/>`);
 
   if (axisOptions.showGrid) {
-    if (axisOptions.showMinorGrid) {
-      for (const xv of xTicks.minor) {
-        const sx = worldToScreen(xv, 0, viewport, width, height).x.toFixed(1);
-        els.push(`<line x1="${sx}" y1="0" x2="${sx}" y2="${height}" stroke="${gridMinor}" stroke-width="1"/>`);
+    for (let lvl = 4; lvl >= 0; lvl--) {
+      if (lvl > 0 && !axisOptions.showMinorGrid) continue;
+      const stroke = `rgba(${gridRgb},${gridAlphas[lvl]})`;
+      const sw = gridWidths[lvl];
+      for (const t of xSub.ticks) {
+        if (t.level !== lvl || (lvl === 0 && t.isZero && axisOptions.showAxes)) continue;
+        const sx = worldToScreen(t.value, 0, viewport, width, height).x.toFixed(1);
+        els.push(`<line x1="${sx}" y1="0" x2="${sx}" y2="${height}" stroke="${stroke}" stroke-width="${sw}"/>`);
       }
-      for (const yv of yTicks.minor) {
-        const sy = worldToScreen(0, yv, viewport, width, height).y.toFixed(1);
-        els.push(`<line x1="0" y1="${sy}" x2="${width}" y2="${sy}" stroke="${gridMinor}" stroke-width="1"/>`);
+      for (const t of ySub.ticks) {
+        if (t.level !== lvl || (lvl === 0 && t.isZero && axisOptions.showAxes)) continue;
+        const sy = worldToScreen(0, t.value, viewport, width, height).y.toFixed(1);
+        els.push(`<line x1="0" y1="${sy}" x2="${width}" y2="${sy}" stroke="${stroke}" stroke-width="${sw}"/>`);
       }
-    }
-    for (const t of xTicks.major) {
-      const sx = worldToScreen(t.value, 0, viewport, width, height).x.toFixed(1);
-      els.push(`<line x1="${sx}" y1="0" x2="${sx}" y2="${height}" stroke="${gridMajor}" stroke-width="1"/>`);
-    }
-    for (const t of yTicks.major) {
-      const sy = worldToScreen(0, t.value, viewport, width, height).y.toFixed(1);
-      els.push(`<line x1="0" y1="${sy}" x2="${width}" y2="${sy}" stroke="${gridMajor}" stroke-width="1"/>`);
     }
   }
 
   if (axisOptions.showAxes) {
-    if (origin.y >= 0 && origin.y <= height) {
+    const xAxisVis = origin.y >= 0 && origin.y <= height;
+    const yAxisVis = origin.x >= 0 && origin.x <= width;
+    if (xAxisVis) {
       els.push(`<line x1="0" y1="${origin.y.toFixed(1)}" x2="${width}" y2="${origin.y.toFixed(1)}" stroke="${axisCol}" stroke-width="1.5"/>`);
     }
-    if (origin.x >= 0 && origin.x <= width) {
+    if (yAxisVis) {
       els.push(`<line x1="${origin.x.toFixed(1)}" y1="0" x2="${origin.x.toFixed(1)}" y2="${height}" stroke="${axisCol}" stroke-width="1.5"/>`);
+    }
+    for (let lvl = 4; lvl >= 0; lvl--) {
+      const half = tickHalfLen[lvl];
+      const stroke = `rgba(${tickRgb},${tickAlphas[lvl]})`;
+      const sw = lvl === 0 ? 1.15 : 0.9;
+      if (xAxisVis) {
+        for (const t of xSub.ticks) {
+          if (t.isZero || t.level !== lvl) continue;
+          const sx = worldToScreen(t.value, 0, viewport, width, height).x.toFixed(1);
+          els.push(`<line x1="${sx}" y1="${(origin.y - half).toFixed(1)}" x2="${sx}" y2="${(origin.y + half).toFixed(1)}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        }
+      }
+      if (yAxisVis) {
+        for (const t of ySub.ticks) {
+          if (t.isZero || t.level !== lvl) continue;
+          const sy = worldToScreen(0, t.value, viewport, width, height).y.toFixed(1);
+          els.push(`<line x1="${(origin.x - half).toFixed(1)}" y1="${sy}" x2="${(origin.x + half).toFixed(1)}" y2="${sy}" stroke="${stroke}" stroke-width="${sw}"/>`);
+        }
+      }
     }
   }
 
   if (axisOptions.showLabels) {
     const xLabelY = origin.y >= 0 && origin.y <= height ? Math.min(height - 14, origin.y + 15) : height - 10;
-    for (const t of xTicks.major) {
+    for (const t of xSub.major) {
       if (t.isZero) continue;
       const sx = worldToScreen(t.value, 0, viewport, width, height).x;
       if (sx < 22 || sx > width - 22) continue;
       els.push(`<text x="${sx.toFixed(1)}" y="${xLabelY.toFixed(1)}" fill="${labelCol}" font-size="11" text-anchor="middle">${escXml(t.label)}</text>`);
     }
     const yLabelX = origin.x >= 0 && origin.x <= width ? Math.max(32, origin.x - 8) : 34;
-    for (const t of yTicks.major) {
+    for (const t of ySub.major) {
       if (t.isZero) continue;
       const sy = worldToScreen(0, t.value, viewport, width, height).y;
       if (sy < 16 || sy > height - 16) continue;
@@ -210,6 +241,8 @@ export async function downloadGraphPng(args: ExportGraphArgs, scale: 2 | 4): Pro
     mode1Overlays: args.mode1Overlays,
     mode1Polylines: args.mode1Polylines,
     studioDrawables: args.studioDrawables,
+    studioSpecialPoints: args.studioSpecialPoints,
+    intersectionPoints: args.intersectionPoints,
   });
 
   await new Promise<void>((resolve, reject) => {

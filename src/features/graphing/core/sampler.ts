@@ -5,8 +5,56 @@ export interface Polyline2D {
   points: Array<{ x: number; y: number }>;
 }
 
-const MAX_SUBDIV_DEPTH = 5;
-const MAX_TOTAL_POINTS = 14000;
+const MAX_SUBDIV_DEPTH = 6;
+const MAX_TOTAL_POINTS = 16000;
+const EDGE_BISECT_ITERS = 50;
+
+/**
+ * Finds the domain edge between a finite point xIn and an undefined (NaN/Inf) point xOut.
+ * Returns the closest finite sample on the valid side, or null if the edge looks like a pole.
+ */
+function bisectDomainBoundary(
+  evalY: (x: number) => number,
+  xIn: number,
+  yIn: number,
+  xOut: number,
+  ySpan: number
+): { x: number; y: number } | null {
+  let lo = xIn;
+  let hi = xOut;
+  let lastValidX = xIn;
+  let lastValidY = yIn;
+
+  for (let i = 0; i < EDGE_BISECT_ITERS; i++) {
+    const mid = 0.5 * (lo + hi);
+    if (mid === lo || mid === hi) break;
+    const ym = evalY(mid);
+    if (Number.isFinite(ym)) {
+      lo = mid;
+      lastValidX = mid;
+      lastValidY = ym;
+    } else {
+      hi = mid;
+    }
+  }
+
+  // Guard against vertical asymptotes shooting to extreme magnitude
+  const maxAllowed = Math.max(20, ySpan * 4);
+  if (!Number.isFinite(lastValidY) || Math.abs(lastValidY - yIn) > maxAllowed) {
+    return null;
+  }
+
+  // Snap near-exact simple decimal/integer edges (e.g. ±3 for sqrt(9-x^2)) only if truly valid
+  const nearInt = Math.round(lastValidX);
+  if (Math.abs(lastValidX - nearInt) < 1e-10) {
+    const yInt = evalY(nearInt);
+    if (Number.isFinite(yInt) && Math.abs(yInt - lastValidY) < Math.max(0.15, ySpan * 0.08)) {
+      return { x: nearInt, y: yInt };
+    }
+  }
+
+  return { x: lastValidX, y: lastValidY };
+}
 
 function sampleInterval1D(
   evalY: (x: number) => number,
@@ -19,7 +67,7 @@ function sampleInterval1D(
 
   const ySpan = Math.max(1e-9, viewport.yMax - viewport.yMin);
   const viewFrac = Math.min(1, (xEnd - xStart) / Math.max(1e-9, viewport.xMax - viewport.xMin));
-  const baseSteps = Math.max(24, Math.min(480, Math.round(widthPx * viewFrac * 0.85)));
+  const baseSteps = Math.max(48, Math.min(640, Math.round(widthPx * viewFrac * 0.9)));
   const dx = (xEnd - xStart) / baseSteps;
 
   const segments: Polyline2D[] = [];
@@ -31,10 +79,17 @@ function sampleInterval1D(
     current = [];
   };
 
+  const pushPoint = (x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const last = current[current.length - 1];
+    if (last && Math.abs(last.x - x) < 1e-14 && Math.abs(last.y - y) < 1e-14) return;
+    current.push({ x, y });
+    totalPoints++;
+  };
+
   const refineSegment = (x0: number, y0: number, x1: number, y1: number, depth: number) => {
     if (totalPoints >= MAX_TOTAL_POINTS) {
-      current.push({ x: x1, y: y1 });
-      totalPoints++;
+      pushPoint(x1, y1);
       return;
     }
 
@@ -42,12 +97,43 @@ function sampleInterval1D(
     const ym = evalY(xm);
 
     if (!Number.isFinite(ym)) {
-      if (depth >= 2) {
-        flush();
-        return;
+      // Interior gap / undefined point strictly between two valid samples (x0, x1):
+      // bisect BOTH sides so each branch reaches right up to its domain boundary.
+      const leftEdge = bisectDomainBoundary(evalY, x0, y0, xm, ySpan);
+      if (leftEdge) {
+        if (depth < MAX_SUBDIV_DEPTH - 1 && Math.abs(leftEdge.x - x0) > dx * 1e-4) {
+          const midL = 0.5 * (x0 + leftEdge.x);
+          const yMidL = evalY(midL);
+          if (Number.isFinite(yMidL)) {
+            refineSegment(x0, y0, midL, yMidL, depth + 1);
+            pushPoint(leftEdge.x, leftEdge.y);
+          } else {
+            pushPoint(leftEdge.x, leftEdge.y);
+          }
+        } else {
+          pushPoint(leftEdge.x, leftEdge.y);
+        }
       }
-      // Probe slightly left/right to split cleanly across pole
       flush();
+
+      const rightEdge = bisectDomainBoundary(evalY, x1, y1, xm, ySpan);
+      if (rightEdge) {
+        pushPoint(rightEdge.x, rightEdge.y);
+        if (depth < MAX_SUBDIV_DEPTH - 1 && Math.abs(x1 - rightEdge.x) > dx * 1e-4) {
+          const midR = 0.5 * (rightEdge.x + x1);
+          const yMidR = evalY(midR);
+          if (Number.isFinite(yMidR)) {
+            refineSegment(rightEdge.x, rightEdge.y, midR, yMidR, depth + 1);
+            refineSegment(midR, yMidR, x1, y1, depth + 1);
+          } else {
+            pushPoint(x1, y1);
+          }
+        } else {
+          pushPoint(x1, y1);
+        }
+      } else {
+        pushPoint(x1, y1);
+      }
       return;
     }
 
@@ -67,12 +153,8 @@ function sampleInterval1D(
     if (depth >= MAX_SUBDIV_DEPTH) {
       if (isOppositePole || yJump01 > ySpan * 1.45) {
         flush();
-        current.push({ x: x1, y: y1 });
-        totalPoints++;
-      } else {
-        current.push({ x: x1, y: y1 });
-        totalPoints++;
       }
+      pushPoint(x1, y1);
       return;
     }
 
@@ -80,35 +162,50 @@ function sampleInterval1D(
       (y0 > viewport.yMax + ySpan * 0.5 && y1 > viewport.yMax + ySpan * 0.5 && ym > viewport.yMax + ySpan * 0.5) ||
       (y0 < viewport.yMin - ySpan * 0.5 && y1 < viewport.yMin - ySpan * 0.5 && ym < viewport.yMin - ySpan * 0.5);
 
-    if (!bothOutOfView && (bend > ySpan * 0.008 || isSteepJump)) {
+    if (!bothOutOfView && (bend > ySpan * 0.006 || isSteepJump)) {
       refineSegment(x0, y0, xm, ym, depth + 1);
-      if (current.length === 0) current.push({ x: xm, y: ym });
+      if (current.length === 0) pushPoint(xm, ym);
       refineSegment(xm, ym, x1, y1, depth + 1);
     } else {
-      current.push({ x: x1, y: y1 });
-      totalPoints++;
+      pushPoint(x1, y1);
     }
   };
 
   let prevX = xStart;
   let prevY = evalY(prevX);
   if (Number.isFinite(prevY)) {
-    current.push({ x: prevX, y: prevY });
-    totalPoints++;
+    pushPoint(prevX, prevY);
   }
 
   for (let i = 1; i <= baseSteps; i++) {
     const x = i === baseSteps ? xEnd : xStart + i * dx;
     const y = evalY(x);
     if (!Number.isFinite(y)) {
-      flush();
+      if (Number.isFinite(prevY)) {
+        // Leaving domain: bisect right up to the exact right endpoint before flushing
+        const edge = bisectDomainBoundary(evalY, prevX, prevY, x, ySpan);
+        if (edge && Math.abs(edge.x - prevX) > 1e-13) {
+          refineSegment(prevX, prevY, edge.x, edge.y, 1);
+        }
+        flush();
+      }
       prevX = x;
       prevY = y;
       continue;
     }
     if (!Number.isFinite(prevY)) {
-      current.push({ x, y });
-      totalPoints++;
+      // Entering domain: bisect back to the exact left endpoint before starting branch
+      const edge = bisectDomainBoundary(evalY, x, y, prevX, ySpan);
+      if (edge) {
+        pushPoint(edge.x, edge.y);
+        if (Math.abs(x - edge.x) > 1e-13) {
+          refineSegment(edge.x, edge.y, x, y, 1);
+        } else {
+          pushPoint(x, y);
+        }
+      } else {
+        pushPoint(x, y);
+      }
       prevX = x;
       prevY = y;
       continue;
@@ -135,11 +232,32 @@ export function sampleExplicitFunction(
   const all: Polyline2D[] = [];
   for (const sp of domainSpans) {
     if (sp.isSinglePoint) continue;
-    const eps = 1e-6 * Math.max(1, viewport.xMax - viewport.xMin);
+    const eps = 1e-9 * Math.max(1, viewport.xMax - viewport.xMin);
     const lo = Math.max(viewport.xMin, sp.leftInclusive ? sp.left : sp.left + eps);
     const hi = Math.min(viewport.xMax, sp.rightInclusive ? sp.right : sp.right - eps);
     if (hi > lo) {
-      all.push(...sampleInterval1D(evalY, lo, hi, viewport, widthPx));
+      const segs = sampleInterval1D(evalY, lo, hi, viewport, widthPx);
+      // Guarantee exact closed domain endpoint coordinates are included when inside viewport
+      if (segs.length > 0 && sp.leftInclusive && Number.isFinite(sp.left) && sp.left >= viewport.xMin && sp.left <= viewport.xMax) {
+        const yL = evalY(sp.left);
+        if (Number.isFinite(yL)) {
+          const first = segs[0].points[0];
+          if (first && Math.abs(first.x - sp.left) > 1e-12 && Math.abs(first.x - sp.left) < (viewport.xMax - viewport.xMin) * 0.1) {
+            segs[0].points.unshift({ x: sp.left, y: yL });
+          }
+        }
+      }
+      if (segs.length > 0 && sp.rightInclusive && Number.isFinite(sp.right) && sp.right >= viewport.xMin && sp.right <= viewport.xMax) {
+        const yR = evalY(sp.right);
+        if (Number.isFinite(yR)) {
+          const lastSeg = segs[segs.length - 1];
+          const last = lastSeg.points[lastSeg.points.length - 1];
+          if (last && Math.abs(last.x - sp.right) > 1e-12 && Math.abs(sp.right - last.x) < (viewport.xMax - viewport.xMin) * 0.1) {
+            lastSeg.points.push({ x: sp.right, y: yR });
+          }
+        }
+      }
+      all.push(...segs);
     }
   }
   return all;

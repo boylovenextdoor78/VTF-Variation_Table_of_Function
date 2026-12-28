@@ -1,4 +1,5 @@
 import { FrozenGraphAsymptote, FrozenGraphMarker, FrozenGraphModel } from '../core/analysisAdapter';
+import { formatDecimalCompact, PlotPointItem } from '../core/pointsAndIntersections';
 import { Polyline2D, sampleExplicitFunction } from '../core/sampler';
 import { GraphTheme, GraphViewport, ImplicitRenderResult, Mode1OverlayOptions } from '../core/types';
 import { worldToScreen } from '../core/viewport';
@@ -23,6 +24,9 @@ export interface PlotLayersParams {
   mode1Overlays: Mode1OverlayOptions;
   mode1Polylines: Polyline2D[];
   studioDrawables: StudioPlotDrawable[];
+  studioSpecialPoints?: PlotPointItem[];
+  intersectionPoints?: PlotPointItem[];
+  selectedPointIds?: string[];
 }
 
 function strokePolylines(
@@ -106,6 +110,7 @@ function drawMarkers(
   ctx: CanvasRenderingContext2D,
   markers: readonly FrozenGraphMarker[],
   showInflections: boolean,
+  selectedIds: Set<string>,
   vp: GraphViewport,
   width: number,
   height: number,
@@ -122,6 +127,7 @@ function drawMarkers(
     const p = worldToScreen(m.x, m.y, vp, width, height);
     if (p.x < -12 || p.x > width + 12 || p.y < -12 || p.y > height + 12) continue;
 
+    const isSelected = selectedIds.has(`m1_${m.id}`);
     const isHollow = m.kind === 'removable_hole' || m.kind === 'endpoint_open';
     const color =
       m.kind === 'local_max'
@@ -133,6 +139,16 @@ function drawMarkers(
             : m.kind === 'inflection_numeric'
               ? '#c084fc'
               : '#fbbf24';
+
+    if (isSelected) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = theme === 'dark' ? 'rgba(56, 189, 248, 0.22)' : 'rgba(2, 132, 199, 0.18)';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = theme === 'dark' ? '#7dd3fc' : '#0284c7';
+      ctx.stroke();
+    }
 
     ctx.beginPath();
     ctx.arc(p.x, p.y, 4.3, 0, Math.PI * 2);
@@ -162,6 +178,87 @@ function drawMarkers(
   ctx.restore();
 }
 
+function drawPlotPoints(
+  ctx: CanvasRenderingContext2D,
+  points: readonly PlotPointItem[],
+  selectedIds: Set<string>,
+  vp: GraphViewport,
+  width: number,
+  height: number,
+  theme: GraphTheme,
+  options?: { drawCompactLabels?: boolean; isIntersection?: boolean }
+) {
+  const bg = theme === 'dark' ? '#090d16' : '#ffffff';
+  const textCol = theme === 'dark' ? '#f1f5f9' : '#0f172a';
+  const drawLabels = options?.drawCompactLabels ?? false;
+  const isIx = options?.isIntersection ?? false;
+
+  ctx.save();
+  if (drawLabels) {
+    ctx.font = '500 10px "IBM Plex Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'left';
+  }
+
+  for (const pt of points) {
+    const p = worldToScreen(pt.x, pt.y, vp, width, height);
+    if (p.x < -14 || p.x > width + 14 || p.y < -14 || p.y > height + 14) continue;
+
+    const isSelected = selectedIds.has(pt.id);
+    const isHollow = pt.kind === 'removable_hole' || pt.kind === 'endpoint_open';
+    const isTangent = pt.kind === 'tangent_intersection';
+    const r = isIx ? 4.8 : 3.9;
+
+    if (isSelected) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2);
+      ctx.fillStyle = theme === 'dark' ? 'rgba(56, 189, 248, 0.22)' : 'rgba(2, 132, 199, 0.18)';
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = theme === 'dark' ? '#7dd3fc' : '#0284c7';
+      ctx.stroke();
+    }
+
+    if (isTangent) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    if (isHollow) {
+      ctx.fillStyle = bg;
+      ctx.fill();
+      ctx.lineWidth = 1.9;
+      ctx.strokeStyle = pt.color;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = pt.color;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = bg;
+      ctx.stroke();
+    }
+
+    if (drawLabels && isIx) {
+      const prefix = pt.isApprox ? '≈' : '';
+      const lbl = `(${prefix}${formatDecimalCompact(pt.x, 8)}; ${formatDecimalCompact(pt.y, 8)})`;
+      const lx = Math.min(width - 172, Math.max(4, p.x + 7));
+      const ly = Math.max(14, p.y - 6);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = bg;
+      ctx.strokeText(lbl, lx, ly);
+      ctx.fillStyle = textCol;
+      ctx.fillText(lbl, lx, ly);
+    }
+  }
+  ctx.restore();
+}
+
 export function renderPlotLayers(params: PlotLayersParams): void {
   const {
     ctx,
@@ -175,8 +272,13 @@ export function renderPlotLayers(params: PlotLayersParams): void {
     mode1Overlays,
     mode1Polylines,
     studioDrawables,
+    studioSpecialPoints,
+    intersectionPoints,
+    selectedPointIds,
   } = params;
   if (width <= 0 || height <= 0) return;
+
+  const selectedSet = new Set(selectedPointIds ?? []);
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -209,11 +311,19 @@ export function renderPlotLayers(params: PlotLayersParams): void {
         ctx,
         frozenModel.markers,
         mode1Overlays.showInflections,
+        selectedSet,
         viewport,
         width,
         height,
         theme
       );
+    }
+
+    if (intersectionPoints && intersectionPoints.length > 0) {
+      drawPlotPoints(ctx, intersectionPoints, selectedSet, viewport, width, height, theme, {
+        isIntersection: true,
+        drawCompactLabels: intersectionPoints.length <= 8,
+      });
     }
   } else {
     for (const item of studioDrawables) {
@@ -260,6 +370,17 @@ export function renderPlotLayers(params: PlotLayersParams): void {
           item.lineStyle === 'dashed'
         );
       }
+    }
+
+    if (studioSpecialPoints && studioSpecialPoints.length > 0) {
+      drawPlotPoints(ctx, studioSpecialPoints, selectedSet, viewport, width, height, theme);
+    }
+
+    if (intersectionPoints && intersectionPoints.length > 0) {
+      drawPlotPoints(ctx, intersectionPoints, selectedSet, viewport, width, height, theme, {
+        isIntersection: true,
+        drawCompactLabels: intersectionPoints.length <= 8,
+      });
     }
   }
 

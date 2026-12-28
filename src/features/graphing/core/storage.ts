@@ -2,6 +2,7 @@ import {
   DEFAULT_AXIS_OPTIONS,
   DEFAULT_MODE1_OVERLAYS,
   GraphingPersistedState,
+  MAX_STUDIO_CURVES,
   Mode1OverlayOptions,
   STUDIO_COLORS,
   StudioCurveItem,
@@ -30,7 +31,7 @@ export function createInitialGraphingState(): GraphingPersistedState {
 function sanitizeStudioCurves(raw: unknown): StudioCurveItem[] {
   if (!Array.isArray(raw)) return DEFAULT_STUDIO_CURVES.map((c) => ({ ...c }));
   const out: StudioCurveItem[] = [];
-  for (const item of raw.slice(0, 24)) {
+  for (const item of raw.slice(0, MAX_STUDIO_CURVES)) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     if (typeof r.id !== 'string' || typeof r.expr !== 'string') continue;
@@ -40,6 +41,7 @@ function sanitizeStudioCurves(raw: unknown): StudioCurveItem[] {
       color: typeof r.color === 'string' ? r.color : STUDIO_COLORS[out.length % STUDIO_COLORS.length],
       visible: typeof r.visible === 'boolean' ? r.visible : true,
       lineStyle: r.lineStyle === 'dashed' ? 'dashed' : 'solid',
+      showPoints: typeof r.showPoints === 'boolean' ? r.showPoints : true,
     });
   }
   return out;
@@ -72,6 +74,12 @@ export function loadGraphingState(): GraphingPersistedState {
     const viewport = isValidViewport(parsed.viewport) ? parsed.viewport : fallback.viewport;
     const rawOpts = parsed.axisOptions as Record<string, unknown> | undefined;
 
+    const rawDiv = rawOpts?.gridDivision;
+    const gridDivision =
+      rawDiv === 1 || rawDiv === 2 || rawDiv === 4 || rawDiv === 8 || rawDiv === 16
+        ? rawDiv
+        : DEFAULT_AXIS_OPTIONS.gridDivision;
+
     const axisOptions = {
       showGrid: typeof rawOpts?.showGrid === 'boolean' ? rawOpts.showGrid : DEFAULT_AXIS_OPTIONS.showGrid,
       showMinorGrid:
@@ -83,6 +91,7 @@ export function loadGraphingState(): GraphingPersistedState {
           ? rawOpts.lockAspectRatio
           : DEFAULT_AXIS_OPTIONS.lockAspectRatio,
       trigTicks: typeof rawOpts?.trigTicks === 'boolean' ? rawOpts.trigTicks : DEFAULT_AXIS_OPTIONS.trigTicks,
+      gridDivision,
     };
 
     return {

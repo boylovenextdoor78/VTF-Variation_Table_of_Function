@@ -1,11 +1,151 @@
 // server.ts
 import "dotenv/config";
 import express from "express";
+import fs2 from "fs";
+import path2 from "path";
+import { fileURLToPath } from "url";
+
+// server_quota.ts
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
+var DEFAULT_DAILY_LIMIT = 50;
+var RATE_WINDOW_MS = 60 * 1e3;
+var RATE_MAX_REQUESTS = 30;
+var ipHitsMap = /* @__PURE__ */ new Map();
+function getVietnamDateKey(now = /* @__PURE__ */ new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(now);
+}
+function getDailyLimit() {
+  const raw = Number(process.env.VTFS_DAILY_LIMIT);
+  if (Number.isFinite(raw) && raw >= 0 && raw <= 1e5) {
+    return Math.floor(raw);
+  }
+  return DEFAULT_DAILY_LIMIT;
+}
+function getQuotaFilePath() {
+  const custom = (process.env.VTFS_QUOTA_FILE ?? "").trim();
+  return custom ? path.resolve(custom) : path.resolve(process.cwd(), ".vtfs-quota-store.json");
+}
+var memoryStore = null;
+function readQuotaStore() {
+  const todayKey = getVietnamDateKey();
+  const filePath = getQuotaFilePath();
+  try {
+    if (fs.existsSync(filePath)) {
+      const raw = fs.readFileSync(filePath, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.dateKey === todayKey && typeof parsed.usedToday === "number" && parsed.usedToday >= 0) {
+        memoryStore = {
+          dateKey: todayKey,
+          usedToday: Math.floor(parsed.usedToday),
+          updatedAtIso: typeof parsed.updatedAtIso === "string" ? parsed.updatedAtIso : (/* @__PURE__ */ new Date()).toISOString()
+        };
+        return memoryStore;
+      }
+    }
+  } catch {
+  }
+  if (memoryStore && memoryStore.dateKey === todayKey) {
+    return memoryStore;
+  }
+  const fresh = {
+    dateKey: todayKey,
+    usedToday: 0,
+    updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  writeQuotaStore(fresh);
+  return fresh;
+}
+function writeQuotaStore(data) {
+  memoryStore = data;
+  const filePath = getQuotaFilePath();
+  const tmpPath = `${filePath}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+  }
+}
+function isMinuteRateLimited(ipKey, now = Date.now()) {
+  const prev = ipHitsMap.get(ipKey) ?? [];
+  const recent = prev.filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    ipHitsMap.set(ipKey, recent);
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - oldest)) / 1e3));
+    return { limited: true, retryAfterSec };
+  }
+  recent.push(now);
+  ipHitsMap.set(ipKey, recent);
+  if (ipHitsMap.size > 1e3) {
+    for (const [k, list] of ipHitsMap.entries()) {
+      if (list.every((ts) => now - ts >= RATE_WINDOW_MS)) ipHitsMap.delete(k);
+    }
+  }
+  return { limited: false, retryAfterSec: 0 };
+}
+function getQuotaStatusSnapshot() {
+  const store = readQuotaStore();
+  const dailyLimit = getDailyLimit();
+  const remainingToday = Math.max(0, dailyLimit - store.usedToday);
+  return {
+    ok: true,
+    dateKey: store.dateKey,
+    dailyLimit,
+    usedToday: store.usedToday,
+    remainingToday,
+    minuteWindowMax: RATE_MAX_REQUESTS,
+    wolframConfigured: Boolean((process.env.WOLFRAM_APP_ID ?? "").trim())
+  };
+}
+function consumeServerDailyTurn(ipKey) {
+  const rate = isMinuteRateLimited(ipKey);
+  if (rate.limited) {
+    return {
+      allowed: false,
+      scope: "minute",
+      retryAfterSec: rate.retryAfterSec,
+      status: getQuotaStatusSnapshot()
+    };
+  }
+  const store = readQuotaStore();
+  const dailyLimit = getDailyLimit();
+  if (store.usedToday >= dailyLimit) {
+    return {
+      allowed: false,
+      scope: "daily",
+      status: getQuotaStatusSnapshot()
+    };
+  }
+  const next = {
+    dateKey: store.dateKey,
+    usedToday: store.usedToday + 1,
+    updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  writeQuotaStore(next);
+  return {
+    allowed: true,
+    status: {
+      ok: true,
+      dateKey: next.dateKey,
+      dailyLimit,
+      usedToday: next.usedToday,
+      remainingToday: Math.max(0, dailyLimit - next.usedToday),
+      minuteWindowMax: RATE_MAX_REQUESTS,
+      wolframConfigured: Boolean((process.env.WOLFRAM_APP_ID ?? "").trim())
+    }
+  };
+}
+
+// server.ts
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path.dirname(__filename);
+var __dirname = path2.dirname(__filename);
 var PORT = Number(process.env.PORT || 3e3);
 var WA_QUERY_ENDPOINT = "https://api.wolframalpha.com/v2/query";
 function sanitizeMathInput(raw) {
@@ -106,31 +246,30 @@ function parseAsymptoteLines(pods) {
 var VERIFY_CACHE_TTL_MS = 30 * 60 * 1e3;
 var VERIFY_CACHE_MAX = 200;
 var verifyCache = /* @__PURE__ */ new Map();
-var RATE_WINDOW_MS = 60 * 1e3;
-var RATE_MAX_REQUESTS = 30;
-var ipHitsMap = /* @__PURE__ */ new Map();
-function isRateLimited(ipKey, now) {
-  const prev = ipHitsMap.get(ipKey) ?? [];
-  const recent = prev.filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (recent.length >= RATE_MAX_REQUESTS) {
-    ipHitsMap.set(ipKey, recent);
-    return true;
-  }
-  recent.push(now);
-  ipHitsMap.set(ipKey, recent);
-  if (ipHitsMap.size > 1e3) {
-    for (const [k, list] of ipHitsMap.entries()) {
-      if (list.every((ts) => now - ts >= RATE_WINDOW_MS)) {
-        ipHitsMap.delete(k);
-      }
-    }
-  }
-  return false;
-}
 async function startServer() {
   const app = express();
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "16kb" }));
+  app.get("/api/status", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(getQuotaStatusSnapshot());
+  });
+  app.post("/api/quota/consume", (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const clientIp = (req.ip || req.socket.remoteAddress || "unknown").trim();
+    const outcome = consumeServerDailyTurn(clientIp);
+    if (!outcome.allowed) {
+      res.status(429).json({
+        ...outcome.status,
+        ok: false,
+        errorCode: "RESOURCE_EXHAUSTED",
+        scope: outcome.scope,
+        retryAfterSec: outcome.retryAfterSec
+      });
+      return;
+    }
+    res.json(outcome.status);
+  });
   app.post("/api/wolfram/verify", async (req, res) => {
     const appId = (process.env.WOLFRAM_APP_ID ?? "").trim();
     if (!appId) {
@@ -139,8 +278,16 @@ async function startServer() {
     }
     const clientIp = (req.ip || req.socket.remoteAddress || "unknown").trim();
     const now = Date.now();
-    if (isRateLimited(clientIp, now)) {
-      res.status(429).json({ ok: false, configured: true, rateLimited: true });
+    const rate = isMinuteRateLimited(clientIp, now);
+    if (rate.limited) {
+      res.status(429).json({
+        ok: false,
+        configured: true,
+        errorCode: "RESOURCE_EXHAUSTED",
+        scope: "minute",
+        retryAfterSec: rate.retryAfterSec,
+        rateLimited: true
+      });
       return;
     }
     const body = req.body ?? {};
@@ -201,11 +348,11 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, "dist");
+    const distDir = path2.resolve(__dirname, "dist");
     app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      const indexHtml = path.join(distDir, "index.html");
-      if (fs.existsSync(indexHtml)) {
+      const indexHtml = path2.join(distDir, "index.html");
+      if (fs2.existsSync(indexHtml)) {
         res.sendFile(indexHtml);
       } else {
         res.status(404).send("Not built");
