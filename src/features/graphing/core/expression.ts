@@ -311,6 +311,174 @@ function parseSingleStudioExpr(input: string): { ok: boolean; ast?: StudioAst; v
   }
 }
 
+const STUDIO_ALL_TRIG_FNS = new Set([
+  'sin', 'cos', 'tan', 'tg', 'cot', 'cotg', 'ctg', 'sec', 'csc', 'cosec',
+  'asin', 'arcsin', 'acos', 'arccos', 'atan', 'arctan', 'arctg', 'acot', 'arccot', 'arcctg',
+]);
+
+/**
+ * Strictly AST-based check for whether a StudioAst contains ANY trigonometric or
+ * inverse trigonometric function at any depth.
+ */
+export function studioAstContainsTrig(node: StudioAst | null | undefined): boolean {
+  if (!node) return false;
+  switch (node.type) {
+    case 'num':
+    case 'const':
+    case 'var':
+      return false;
+    case 'neg':
+    case 'nthroot':
+      return studioAstContainsTrig(node.arg);
+    case 'fn':
+      if (STUDIO_ALL_TRIG_FNS.has(node.fn.toLowerCase())) return true;
+      return studioAstContainsTrig(node.arg);
+    case 'bin':
+      return studioAstContainsTrig(node.l) || studioAstContainsTrig(node.r);
+  }
+}
+
+function astContainsVar(node: StudioAst, target: 'x' | 'y' | 'theta'): boolean {
+  switch (node.type) {
+    case 'num':
+    case 'const':
+      return false;
+    case 'var':
+      return node.name === target;
+    case 'neg':
+    case 'fn':
+    case 'nthroot':
+      return astContainsVar(node.arg, target);
+    case 'bin':
+      return astContainsVar(node.l, target) || astContainsVar(node.r, target);
+  }
+}
+
+function isZeroNum(node: StudioAst): boolean {
+  return node.type === 'num' && node.v === 0;
+}
+
+function isOneNum(node: StudioAst): boolean {
+  return node.type === 'num' && node.v === 1;
+}
+
+function makeNeg(a: StudioAst): StudioAst {
+  if (isZeroNum(a)) return { type: 'num', v: 0 };
+  if (a.type === 'neg') return a.arg;
+  if (a.type === 'num') return { type: 'num', v: -a.v };
+  return { type: 'neg', arg: a };
+}
+
+function makeAdd(l: StudioAst, r: StudioAst): StudioAst {
+  if (isZeroNum(l)) return r;
+  if (isZeroNum(r)) return l;
+  if (l.type === 'num' && r.type === 'num') return { type: 'num', v: l.v + r.v };
+  return { type: 'bin', op: '+', l, r };
+}
+
+function makeSub(l: StudioAst, r: StudioAst): StudioAst {
+  if (isZeroNum(r)) return l;
+  if (isZeroNum(l)) return makeNeg(r);
+  if (l.type === 'num' && r.type === 'num') return { type: 'num', v: l.v - r.v };
+  return { type: 'bin', op: '-', l, r };
+}
+
+function makeMul(l: StudioAst, r: StudioAst): StudioAst {
+  if (isZeroNum(l) || isZeroNum(r)) return { type: 'num', v: 0 };
+  if (isOneNum(l)) return r;
+  if (isOneNum(r)) return l;
+  if (l.type === 'num' && r.type === 'num') return { type: 'num', v: l.v * r.v };
+  return { type: 'bin', op: '*', l, r };
+}
+
+function makeDiv(l: StudioAst, r: StudioAst): StudioAst {
+  if (isZeroNum(l)) return { type: 'num', v: 0 };
+  if (isOneNum(r)) return l;
+  if (r.type === 'num' && r.v === -1) return makeNeg(l);
+  if (l.type === 'num' && r.type === 'num' && r.v !== 0) return { type: 'num', v: l.v / r.v };
+  return { type: 'bin', op: '/', l, r };
+}
+
+/**
+ * Extracts linear form a(x)*y + b(x) when an AST is strictly affine in y.
+ * Returns null if y appears nonlinearly (e.g. y^2, sin(y), x*y^2).
+ */
+function extractLinearY(node: StudioAst): { a: StudioAst; b: StudioAst } | null {
+  if (!astContainsVar(node, 'y')) {
+    return { a: { type: 'num', v: 0 }, b: node };
+  }
+  switch (node.type) {
+    case 'var':
+      return node.name === 'y' ? { a: { type: 'num', v: 1 }, b: { type: 'num', v: 0 } } : { a: { type: 'num', v: 0 }, b: node };
+    case 'neg': {
+      const inner = extractLinearY(node.arg);
+      if (!inner) return null;
+      return { a: makeNeg(inner.a), b: makeNeg(inner.b) };
+    }
+    case 'bin': {
+      if (node.op === '+') {
+        const l = extractLinearY(node.l);
+        const r = extractLinearY(node.r);
+        if (!l || !r) return null;
+        return { a: makeAdd(l.a, r.a), b: makeAdd(l.b, r.b) };
+      }
+      if (node.op === '-') {
+        const l = extractLinearY(node.l);
+        const r = extractLinearY(node.r);
+        if (!l || !r) return null;
+        return { a: makeSub(l.a, r.a), b: makeSub(l.b, r.b) };
+      }
+      if (node.op === '*') {
+        const lHasY = astContainsVar(node.l, 'y');
+        const rHasY = astContainsVar(node.r, 'y');
+        if (lHasY && rHasY) return null;
+        if (!lHasY) {
+          const r = extractLinearY(node.r);
+          if (!r) return null;
+          return { a: makeMul(node.l, r.a), b: makeMul(node.l, r.b) };
+        }
+        const l = extractLinearY(node.l);
+        if (!l) return null;
+        return { a: makeMul(l.a, node.r), b: makeMul(l.b, node.r) };
+      }
+      if (node.op === '/') {
+        if (astContainsVar(node.r, 'y')) return null;
+        const l = extractLinearY(node.l);
+        if (!l) return null;
+        return { a: makeDiv(l.a, node.r), b: makeDiv(l.b, node.r) };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Safely converts F(x, y) = 0 into explicit y = f(x) when F is linear in y
+ * and either the coefficient a(x) is a nonzero constant or the term b(x)
+ * is a nonzero constant (so no vertical component a(x)=0, b(x)=0 is lost).
+ */
+function trySolveExplicitY(fAst: StudioAst): StudioAst | null {
+  if (!astContainsVar(fAst, 'y') || astContainsVar(fAst, 'theta')) return null;
+  const lin = extractLinearY(fAst);
+  if (!lin || isZeroNum(lin.a)) return null;
+
+  const aHasX = astContainsVar(lin.a, 'x');
+  const bHasX = astContainsVar(lin.b, 'x');
+  if (!aHasX) {
+    const aVal = evalStudioAst(lin.a, 0, 0, 0);
+    if (!Number.isFinite(aVal) || Math.abs(aVal) < 1e-12) return null;
+    return makeDiv(makeNeg(lin.b), lin.a);
+  }
+  if (!bHasX) {
+    const bVal = evalStudioAst(lin.b, 0, 0, 0);
+    if (!Number.isFinite(bVal) || Math.abs(bVal) < 1e-12) return null;
+    return makeDiv(makeNeg(lin.b), lin.a);
+  }
+  return null;
+}
+
 export function parseStudioEntry(rawInput: string): ParsedStudioExpr {
   const s = normalizeStudioText(rawInput);
   if (!s) return { ok: false, error: 'Empty input' };
@@ -363,16 +531,25 @@ export function parseStudioEntry(rawInput: string): ParsedStudioExpr {
     if (!lhs.ok || !lhs.ast || !rhs.ok || !rhs.ast) {
       return { ok: false, error: lhs.error || rhs.error || 'Invalid equation' };
     }
+    const diffAst: StudioAst = { type: 'bin', op: '-', l: lhs.ast, r: rhs.ast };
+    const solvedY = trySolveExplicitY(diffAst);
+    if (solvedY) {
+      return { ok: true, kind: 'explicit_y', ast: solvedY };
+    }
     return {
       ok: true,
       kind: 'implicit',
-      ast: { type: 'bin', op: '-', l: lhs.ast, r: rhs.ast },
+      ast: diffAst,
     };
   }
 
   const single = parseSingleStudioExpr(s);
   if (!single.ok || !single.ast) return { ok: false, error: single.error };
   if (single.vars.has('y')) {
+    const solvedY = trySolveExplicitY(single.ast);
+    if (solvedY) {
+      return { ok: true, kind: 'explicit_y', ast: solvedY };
+    }
     return { ok: true, kind: 'implicit', ast: single.ast };
   }
   return { ok: true, kind: 'explicit_y', ast: single.ast };

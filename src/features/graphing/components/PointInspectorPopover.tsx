@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ResolvedLocale } from '../../../i18n';
 import {
   formatCopyPair,
+  formatExactSymbolicCopyPair,
   getPlotPointKindLabel,
   PlotPointItem,
 } from '../core/pointsAndIntersections';
@@ -33,14 +34,14 @@ export function PointInspectorPopover({
   const isDark = theme === 'dark';
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const manualCopyInputRef = useRef<HTMLInputElement | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'dec' | 'exact' | null>(null);
   const [manualCopyText, setManualCopyText] = useState<string | null>(null);
 
   const safeIdx = Math.min(Math.max(0, selectedIndex), Math.max(0, points.length - 1));
   const pt = points[safeIdx];
 
   useEffect(() => {
-    setCopied(false);
+    setCopied(null);
     setManualCopyText(null);
   }, [safeIdx, pt?.id]);
 
@@ -96,21 +97,22 @@ export function PointInspectorPopover({
   const fullKindLabel = secondaryLabels.length > 0 ? `${kindLabel} · ${secondaryLabels.join(' · ')}` : kindLabel;
 
   const copyText = formatCopyPair(pt);
+  const exactCopyText = formatExactSymbolicCopyPair(pt);
 
-  const handleCopy = async () => {
-    setCopied(false);
+  const handleCopy = async (textToCopy: string, kind: 'dec' | 'exact') => {
+    setCopied(null);
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(copyText);
-        setCopied(true);
+        await navigator.clipboard.writeText(textToCopy);
+        setCopied(kind);
         setManualCopyText(null);
-        window.setTimeout(() => setCopied(false), 1800);
+        window.setTimeout(() => setCopied(null), 1800);
         return;
       }
       throw new Error('Clipboard API unavailable');
     } catch {
       // Fallback: expose read-only input pre-selected for manual copy
-      setManualCopyText(copyText);
+      setManualCopyText(textToCopy);
       window.requestAnimationFrame(() => {
         const el = manualCopyInputRef.current;
         if (el) {
@@ -127,10 +129,10 @@ export function PointInspectorPopover({
       role="dialog"
       aria-label={isEn ? 'Selected point details' : 'Chi tiết điểm đã chọn'}
       style={{ left: `${left}px`, top: `${top}px`, width: `${boxW}px` }}
-      className={`absolute z-20 rounded-md border p-3 shadow-xl text-xs space-y-2 ${
+      className={`absolute z-20 rounded-[10px] border p-3 text-xs space-y-2 ${
         isDark
-          ? 'border-slate-700 bg-[#0b1120]/96 text-slate-100'
-          : 'border-slate-300 bg-white/96 text-slate-900'
+          ? 'border-white/[0.12] bg-[#15181D] text-[#F2F4F7]'
+          : 'border-zinc-300 bg-white text-zinc-900'
       }`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -146,7 +148,7 @@ export function PointInspectorPopover({
           type="button"
           onClick={onClose}
           className={`rounded p-0.5 shrink-0 ${
-            isDark ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-500 hover:bg-slate-200 hover:text-slate-900'
+            isDark ? 'text-zinc-400 hover:bg-zinc-800 hover:text-white' : 'text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900'
           }`}
           aria-label={isEn ? 'Close' : 'Đóng'}
         >
@@ -156,7 +158,7 @@ export function PointInspectorPopover({
 
       {points.length > 1 && (
         <div className="space-y-1">
-          <div className={`text-[10.5px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+          <div className={`text-[10.5px] ${isDark ? 'text-zinc-400' : 'text-zinc-600'}`}>
             {isEn ? `Nearby points (${points.length}):` : `Điểm sát nhau (${points.length}):`}
           </div>
           <div className="flex flex-wrap gap-1 max-h-16 overflow-y-auto">
@@ -165,12 +167,12 @@ export function PointInspectorPopover({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectIndex(idx)}
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-[6px] border px-1.5 py-0.5 text-[10.5px] transition-colors ${
                   idx === safeIdx
-                    ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                    ? 'border-[#62C3CF]/50 bg-[#1C7D8A]/20 text-[#62C3CF]'
                     : isDark
-                      ? 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-                      : 'border-slate-300 bg-slate-100 text-slate-700 hover:border-slate-400'
+                      ? 'border-white/[0.08] bg-[#0E1013] text-[#9BA3B0] hover:border-white/[0.18]'
+                      : 'border-zinc-300 bg-zinc-100 text-zinc-700 hover:border-zinc-400'
                 }`}
               >
                 <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.color }} />
@@ -181,8 +183,8 @@ export function PointInspectorPopover({
         </div>
       )}
 
-      <div className={`space-y-0.5 text-[11px] ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-        <div className={`text-[10.5px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+      <div className={`space-y-0.5 text-[11px] ${isDark ? 'text-zinc-300' : 'text-zinc-700'}`}>
+        <div className={`text-[10.5px] ${isDark ? 'text-zinc-500' : 'text-zinc-500'}`}>
           {isEn ? 'Curve(s):' : 'Đường liên quan:'}
         </div>
         {pt.curveLabels.map((lbl, idx) => (
@@ -193,54 +195,75 @@ export function PointInspectorPopover({
       </div>
 
       <div
-        className={`rounded border px-2 py-1.5 font-mono text-[11px] space-y-1 tabular-nums ${
-          isDark ? 'border-slate-800 bg-slate-950/80' : 'border-slate-200 bg-slate-50'
+        className={`rounded-[6px] border px-2.5 py-2 font-mono text-[11px] space-y-1 tabular-nums ${
+          isDark ? 'border-white/[0.08] bg-[#0E1013]' : 'border-zinc-200 bg-zinc-50'
         }`}
       >
         <div className="break-all leading-snug">
-          <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>x {pt.isApprox && !pt.xExactText ? '≈ ' : '= '}</span>
+          <span className={isDark ? 'text-zinc-400' : 'text-zinc-500'}>x {pt.isApprox && !pt.xExactText ? '≈ ' : '= '}</span>
           <span className="font-medium">
             {pt.xExactText ? pt.xExactText : pt.xApproxText}
           </span>
           {pt.xExactText && pt.xApproxText !== pt.xExactText && (
-            <span className={`block text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            <span className={`block text-[10px] ${isDark ? 'text-zinc-400' : 'text-zinc-500'}`}>
               ≈ {pt.xApproxText}
             </span>
           )}
         </div>
         <div className="break-all leading-snug">
-          <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>y {pt.isApprox && !pt.yExactText ? '≈ ' : '= '}</span>
+          <span className={isDark ? 'text-zinc-400' : 'text-zinc-500'}>y {pt.isApprox && !pt.yExactText ? '≈ ' : '= '}</span>
           <span className="font-medium">
             {pt.yExactText ? pt.yExactText : pt.yApproxText}
           </span>
           {pt.yExactText && pt.yApproxText !== pt.yExactText && (
-            <span className={`block text-[10px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            <span className={`block text-[10px] ${isDark ? 'text-zinc-400' : 'text-zinc-500'}`}>
               ≈ {pt.yApproxText}
             </span>
           )}
         </div>
-        <div className={`pt-0.5 text-[9.5px] font-sans ${isDark ? 'text-slate-500' : 'text-slate-500'}`}>
+        <div className={`pt-0.5 text-[9.5px] font-sans ${isDark ? 'text-zinc-500' : 'text-zinc-500'}`}>
           {isEn
             ? '25 sig. digits (rounded from 26th)'
             : '25 chữ số có nghĩa (làm tròn từ chữ số 26)'}
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => void handleCopy()}
-          className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-            copied
-              ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+          onClick={() => void handleCopy(copyText, 'dec')}
+          className={`inline-flex items-center gap-1 rounded-[6px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+            copied === 'dec'
+              ? 'border-[#5BB98C]/35 bg-[#5BB98C]/[0.12] text-[#5BB98C]'
               : isDark
-                ? 'border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500/60 hover:text-white'
-                : 'border-slate-300 bg-slate-100 text-slate-800 hover:border-cyan-600'
+                ? 'border-white/[0.08] bg-[#1C2027] text-[#F2F4F7] hover:border-white/[0.15] hover:bg-[#232831]'
+                : 'border-zinc-300 bg-zinc-100 text-zinc-800 hover:border-cyan-600'
           }`}
         >
-          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          {copied ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy (x; y)' : 'Sao chép (x; y)'}
+          {copied === 'dec' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+          {copied === 'dec'
+            ? (isEn ? 'Copied' : 'Đã chép')
+            : (isEn ? 'Copy (x; y)' : 'Sao chép (x; y)')}
         </button>
+
+        {exactCopyText && (
+          <button
+            type="button"
+            onClick={() => void handleCopy(exactCopyText, 'exact')}
+            className={`inline-flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[10.5px] font-medium transition-colors ${
+              copied === 'exact'
+                ? 'border-[#5BB98C]/35 bg-[#5BB98C]/[0.12] text-[#5BB98C]'
+                : isDark
+                  ? 'border-white/[0.08] bg-[#0E1013] text-[#9BA3B0] hover:border-white/[0.18] hover:text-[#F2F4F7]'
+                  : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-400 hover:text-zinc-900'
+            }`}
+          >
+            {copied === 'exact' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            {copied === 'exact'
+              ? (isEn ? 'Copied' : 'Đã chép')
+              : (isEn ? 'Copy exact' : 'Chép dạng đúng')}
+          </button>
+        )}
       </div>
 
       {manualCopyText !== null && (
@@ -254,9 +277,9 @@ export function PointInspectorPopover({
             readOnly
             value={manualCopyText}
             onFocus={(e) => e.currentTarget.select()}
-            className={`w-full rounded border px-2 py-1 font-mono text-[11px] focus:outline-none ${
+            className={`w-full rounded-[6px] border px-2 py-1 font-mono text-[11px] focus:outline-none ${
               isDark
-                ? 'border-amber-500/50 bg-slate-950 text-amber-100'
+                ? 'border-[#E0B46A]/40 bg-[#0E1013] text-[#E0B46A]'
                 : 'border-amber-500 bg-amber-50 text-amber-900'
             }`}
           />

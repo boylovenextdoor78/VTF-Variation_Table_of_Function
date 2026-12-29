@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VTFs – mẫu đồ thị tuần hoàn</title>
+<style>
+:root{color-scheme:light}
+body{margin:0;background:#fff;color:#111;font:17px "Times New Roman",Times,serif;height:100vh;display:flex;flex-direction:column}
+header{padding:8px 14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+select,button{font:inherit}
+canvas{flex:1;width:100%;min-height:0;touch-action:none;cursor:grab}
+</style></head><body>
+<header><select id="sel"><option value="0">y = sin 5x + cos 2x</option><option value="1">y = tan x</option></select>
+<button id="reset">Đặt lại</button><span>Kéo để di chuyển, lăn chuột để thu phóng. Tím: đồ thị y = f(x). Xanh đứt: từng chu kỳ. Cam đứt: tiệm cận.</span></header>
+<canvas id="c"></canvas>
+<script>
+const PI=Math.PI;
+const FN=[{f:x=>Math.sin(5*x)+Math.cos(2*x),T:2*PI,asym:null},
+          {f:Math.tan,T:PI,asym:{x0:PI/2,step:PI}}];
+const HOME={x0:-3*PI,x1:3*PI,y0:-3,y1:3};
+let cur=FN[0],v={...HOME},W,H;
+const c=document.getElementById('c'),g=c.getContext('2d');
+const X=x=>(x-v.x0)/(v.x1-v.x0)*W, Y=y=>H-(y-v.y0)/(v.y1-v.y0)*H;
+function line(a,b,d,e,col,w,dash){g.beginPath();g.setLineDash(dash||[]);g.strokeStyle=col;g.lineWidth=w;g.moveTo(a,b);g.lineTo(d,e);g.stroke();}
+function curve(lo,hi,col,w,dash){
+  lo=Math.max(lo,v.x0);hi=Math.min(hi,v.x1);if(hi<=lo)return;
+  const n=Math.max(2,Math.ceil((X(hi)-X(lo))*3)),span=v.y1-v.y0;
+  g.beginPath();g.setLineDash(dash||[]);g.strokeStyle=col;g.lineWidth=w;g.lineJoin='round';
+  let prev=NaN;
+  for(let i=0;i<=n;i++){
+    const x=lo+(hi-lo)*i/n,y=cur.f(x);
+    const pole=cur.asym&&Math.abs(y-prev)>span&&y*prev<0;
+    const py=Y(Math.max(v.y0-span,Math.min(v.y1+span,y)));
+    if(!isFinite(y)||pole||!isFinite(prev))g.moveTo(X(x),py);else g.lineTo(X(x),py);
+    prev=y;
+  }
+  g.stroke();
+}
+function piText(n,d){ // n·π/d, rút gọn
+  const gcd=(a,b)=>b?gcd(b,a%b):a,k=gcd(Math.abs(n),d);n/=k;d/=k;
+  if(!n)return'';const t=(Math.abs(n)===1?'':Math.abs(n))+'π'+(d>1?'/'+d:'');return(n<0?'−':'')+t;}
+function draw(){
+  g.setLineDash([]);g.clearRect(0,0,W,H);
+  // lưới: bước theo π, không để nhãn chồng nhau
+  const den=[12,6,4,3,2,1,.5,.25].filter(d=>X(v.x0+PI/d)>=55)[0]||.125;
+  const st=PI/den,ax=Math.min(Math.max(Y(0),14),H-22),ay=Math.min(Math.max(X(0),28),W-10);
+  g.font='15px "Times New Roman",serif';g.fillStyle='#111';
+  for(let i=Math.ceil(v.x0/st);i*st<=v.x1;i++){
+    line(X(i*st),0,X(i*st),H,'#e8e8ee',1);
+    g.textAlign='center';g.fillText(den>=1?piText(i,den):piText(i/den,1),X(i*st),ax+17);}
+  const ys=Math.max(.5,Math.round((v.y1-v.y0)/8));
+  for(let y=Math.ceil(v.y0/ys)*ys;y<=v.y1;y+=ys){
+    line(0,Y(y),W,Y(y),'#e8e8ee',1);if(y){g.textAlign='right';g.fillText(String(+y.toFixed(2)).replace('-','−'),ay-6,Y(y)+5);}}
+  // trục Ox, Oy có mũi tên
+  line(0,Y(0),W,Y(0),'#111',1.4);line(X(0),H,X(0),0,'#111',1.4);
+  g.beginPath();g.moveTo(W,Y(0));g.lineTo(W-10,Y(0)-4);g.lineTo(W-10,Y(0)+4);
+  g.moveTo(X(0),0);g.lineTo(X(0)-4,10);g.lineTo(X(0)+4,10);g.fill();
+  g.font='italic 18px "Times New Roman",serif';g.textAlign='left';
+  g.fillText('x',W-14,Y(0)-8);g.fillText('y',X(0)+8,14);g.fillText('O',X(0)-16,Y(0)+17);
+  // tiệm cận đứng: cam, đậm hơn nét xanh 2,5px
+  if(cur.asym){const{x0,step}=cur.asym;
+    for(let k=Math.ceil((v.x0-x0)/step);x0+k*step<=v.x1;k++){const px=X(x0+k*step);line(px,0,px,H,'#f57c00',3.75,[10,6]);}}
+  // 1) đường liền tím trên toàn trục
+  curve(v.x0,v.x1,'#8e44c9',4.5);
+  // 2) từng chu kỳ: k>0 bên phải Oy, k<0 bên trái Oy, không có k=0
+  const T=cur.T;
+  for(let i=Math.floor(v.x0/T);i*T<v.x1;i++){
+    const k=i>=0?i+1:i, lo=i*T, hi=lo+T;
+    const gap=Math.max(lo-PI,-PI-hi,0);
+    const far=(lo>=PI-1e-9||hi<=-PI+1e-9)?Math.floor(gap/T+1e-9)+1:0; // xa [−π; π] thì tối dần
+    const col=`hsl(207 ${Math.max(55,100-far*12)}% ${Math.max(18,62-far*14)}%)`;
+    curve(lo,hi,col,1.25,[6,5]);
+    line(X(lo),0,X(lo),H,'#9bbbd8',1,[2,6]);
+    const w=X(hi)-X(lo),mid=(Math.max(lo,v.x0)+Math.min(hi,v.x1))/2;
+    if(w>60){g.fillStyle=col;g.textAlign='center';g.font='15px "Times New Roman",serif';
+      g.fillText(`k = ${k>0?'+':'−'}${Math.abs(k)}`+(w>150?` (${k>0?'phải':'trái'} Oy)`:''),X(mid),H-8);}
+  }
+}
+function size(){const r=devicePixelRatio||1;W=c.clientWidth;H=c.clientHeight;c.width=W*r;c.height=H*r;g.setTransform(r,0,0,r,0,0);draw();}
+let drag=null;
+c.onpointerdown=e=>{drag=[e.clientX,e.clientY,{...v}];c.setPointerCapture(e.pointerId)};
+c.onpointerup=c.onpointercancel=()=>drag=null;
+c.onpointermove=e=>{if(!drag)return;const[a,b,s]=drag,dx=(e.clientX-a)/W*(s.x1-s.x0),dy=(e.clientY-b)/H*(s.y1-s.y0);
+  v={x0:s.x0-dx,x1:s.x1-dx,y0:s.y0+dy,y1:s.y1+dy};draw()};
+c.addEventListener('wheel',e=>{e.preventDefault();const z=e.deltaY>0?1.12:1/1.12,
+  x=v.x0+e.offsetX/W*(v.x1-v.x0),y=v.y1-e.offsetY/H*(v.y1-v.y0);
+  if((v.x1-v.x0)*z>60*PI||(v.x1-v.x0)*z<.2)return;
+  v={x0:x+(v.x0-x)*z,x1:x+(v.x1-x)*z,y0:y+(v.y0-y)*z,y1:y+(v.y1-y)*z};draw()},{passive:false});
+document.getElementById('sel').onchange=e=>{cur=FN[e.target.value];v={...HOME};draw()};
+document.getElementById('reset').onclick=()=>{v={...HOME};draw()};
+addEventListener('resize',size);size();
+</script></body></html>

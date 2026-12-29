@@ -1,4 +1,4 @@
-import { generateAxisSubdivisions } from '../core/ticks';
+import { generateAxisSubdivisions, pickPeriodicPiStep, piText } from '../core/ticks';
 import { AxisOptions, GraphTheme, GraphViewport, PointerHoverState } from '../core/types';
 import { worldToScreen } from '../core/viewport';
 
@@ -11,6 +11,7 @@ export interface RenderCanvasParams {
   axisOptions: AxisOptions;
   theme: GraphTheme;
   hover: PointerHoverState | null;
+  periodicMode?: boolean;
 }
 
 interface ThemePalette {
@@ -25,28 +26,17 @@ interface ThemePalette {
   hoverDot: string;
 }
 
-const DARK_PALETTE: ThemePalette = {
-  bg: '#090d16',
-  minorGrid: 'rgba(148, 163, 184, 0.08)',
-  majorGrid: 'rgba(148, 163, 184, 0.2)',
-  axis: '#94a3b8',
-  tick: '#cbd5e1',
-  label: '#cbd5e1',
-  axisName: '#f1f5f9',
-  crosshair: 'rgba(34, 211, 238, 0.45)',
-  hoverDot: '#22d3ee',
-};
-
-const LIGHT_PALETTE: ThemePalette = {
+// Graph board is ALWAYS 100% white with high-contrast black ink (matches vtfs-mau-do-thi.html standard).
+const GRAPH_WHITE_PALETTE: ThemePalette = {
   bg: '#ffffff',
-  minorGrid: 'rgba(15, 23, 42, 0.06)',
-  majorGrid: 'rgba(15, 23, 42, 0.16)',
-  axis: '#1e293b',
-  tick: '#334155',
-  label: '#334155',
-  axisName: '#0f172a',
-  crosshair: 'rgba(2, 132, 199, 0.5)',
-  hoverDot: '#0284c7',
+  minorGrid: 'rgba(15, 23, 42, 0.05)',
+  majorGrid: '#e8e8ee',
+  axis: '#111111',
+  tick: '#111111',
+  label: '#111111',
+  axisName: '#111111',
+  crosshair: 'rgba(142, 68, 201, 0.5)',
+  hoverDot: '#8e44c9',
 };
 
 const clamp = (val: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, val));
@@ -54,7 +44,7 @@ const clamp = (val: number, lo: number, hi: number): number => Math.min(hi, Math
 function drawTextWithHalo(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, palette: ThemePalette) {
   ctx.save();
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = 3.2;
   ctx.strokeStyle = palette.bg;
   ctx.strokeText(text, x, y);
   ctx.fillStyle = palette.label;
@@ -63,8 +53,8 @@ function drawTextWithHalo(ctx: CanvasRenderingContext2D, text: string, x: number
 }
 
 function drawArrowHead(ctx: CanvasRenderingContext2D, tipX: number, tipY: number, dirX: number, dirY: number, color: string) {
-  const len = 8;
-  const halfW = 3.4;
+  const len = 10;
+  const halfW = 4;
   ctx.save();
   ctx.fillStyle = color;
   ctx.beginPath();
@@ -77,32 +67,125 @@ function drawArrowHead(ctx: CanvasRenderingContext2D, tipX: number, tipY: number
 }
 
 export function renderCoordinatePlane(params: RenderCanvasParams): void {
-  const { ctx, width, height, dpr, viewport, axisOptions, theme, hover } = params;
+  const { ctx, width, height, dpr, viewport, axisOptions, hover, periodicMode } = params;
   if (width <= 0 || height <= 0) return;
 
-  const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const palette = GRAPH_WHITE_PALETTE;
+  const usePiGrid = Boolean(periodicMode || axisOptions.trigTicks);
+
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setLineDash([]);
   ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, width, height);
 
+  const origin = worldToScreen(0, 0, viewport, width, height);
+  const xAxisVisible = origin.y >= 0 && origin.y <= height;
+  const yAxisVisible = origin.x >= 0 && origin.x <= width;
+
+  if (usePiGrid) {
+    const { den, step: st } = pickPeriodicPiStep(viewport.xMin, viewport.xMax, width);
+    const ySpan = viewport.yMax - viewport.yMin;
+    const ys = ySpan < 3.2
+      ? Math.max(0.1, Number((ySpan / 6).toPrecision(1)))
+      : Math.max(0.5, Math.round(ySpan / 8));
+
+    if (axisOptions.showGrid) {
+      ctx.strokeStyle = palette.majorGrid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = Math.ceil(viewport.xMin / st); i * st <= viewport.xMax + 1e-9; i++) {
+        const sx = worldToScreen(i * st, 0, viewport, width, height).x;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, height);
+      }
+      for (let y = Math.ceil(viewport.yMin / ys) * ys; y <= viewport.yMax + 1e-9; y += ys) {
+        const sy = worldToScreen(0, y, viewport, width, height).y;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(width, sy);
+      }
+      ctx.stroke();
+    }
+
+    if (axisOptions.showAxes) {
+      ctx.strokeStyle = palette.axis;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      if (xAxisVisible) {
+        ctx.moveTo(0, origin.y);
+        ctx.lineTo(width, origin.y);
+      }
+      if (yAxisVisible) {
+        ctx.moveTo(origin.x, height);
+        ctx.lineTo(origin.x, 0);
+      }
+      ctx.stroke();
+
+      if (xAxisVisible) {
+        drawArrowHead(ctx, width, origin.y, 1, 0, palette.axis);
+      }
+      if (yAxisVisible) {
+        drawArrowHead(ctx, origin.x, 0, 0, -1, palette.axis);
+      }
+    }
+
+    if (axisOptions.showLabels) {
+      const ax = clamp(origin.y, 14, height - 22);
+      const ay = clamp(origin.x, 28, width - 10);
+      ctx.font = '15px "Times New Roman", Times, serif';
+      ctx.fillStyle = palette.label;
+      ctx.textBaseline = 'alphabetic';
+
+      ctx.textAlign = 'center';
+      for (let i = Math.ceil(viewport.xMin / st); i * st <= viewport.xMax + 1e-9; i++) {
+        if (i === 0) continue;
+        const sx = worldToScreen(i * st, 0, viewport, width, height).x;
+        if (sx < 18 || sx > width - 22) continue;
+        const lbl = den >= 1 ? piText(i, den) : piText(Math.round(i / den), 1);
+        if (lbl) drawTextWithHalo(ctx, lbl, sx, ax + 17, palette);
+      }
+
+      ctx.textAlign = 'right';
+      for (let y = Math.ceil(viewport.yMin / ys) * ys; y <= viewport.yMax + 1e-9; y += ys) {
+        if (Math.abs(y) < ys * 1e-5) continue;
+        const sy = worldToScreen(0, y, viewport, width, height).y;
+        if (sy < 14 || sy > height - 18) continue;
+        const txt = String(+y.toFixed(2)).replace('-', '−');
+        drawTextWithHalo(ctx, txt, ay - 6, sy + 5, palette);
+      }
+
+      if (axisOptions.showAxes) {
+        ctx.font = 'italic 18px "Times New Roman", Times, serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        if (xAxisVisible) drawTextWithHalo(ctx, 'x', width - 14, clamp(origin.y - 8, 16, height - 6), palette);
+        if (yAxisVisible) drawTextWithHalo(ctx, 'y', clamp(origin.x + 8, 6, width - 16), 14, palette);
+        if (xAxisVisible && yAxisVisible) {
+          drawTextWithHalo(ctx, 'O', clamp(origin.x - 16, 4, width - 18), clamp(origin.y + 17, 16, height - 4), palette);
+        }
+      }
+    }
+
+    if (hover) {
+      drawCrosshairLines(ctx, width, height, palette, hover);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Standard (non-periodic) white-background Times New Roman plane
   const xSub = generateAxisSubdivisions(viewport.xMin, viewport.xMax, width, axisOptions.gridDivision, {
     targetSpacingPx: 82,
-    trigPi: axisOptions.trigTicks,
+    trigPi: false,
   });
   const ySub = generateAxisSubdivisions(viewport.yMin, viewport.yMax, height, axisOptions.gridDivision, {
     targetSpacingPx: 72,
     trigPi: false,
   });
 
-  // Grid line styles fading per hierarchy level: 0 = unit, 1 = 1/2, 2 = 1/4, 3 = 1/8, 4 = 1/16
-  const gridAlphas = theme === 'dark'
-    ? [0.22, 0.15, 0.105, 0.07, 0.048]
-    : [0.19, 0.13, 0.09, 0.06, 0.04];
-  const gridRgb = theme === 'dark' ? '148, 163, 184' : '15, 23, 42';
+  const gridAlphas = [0.16, 0.10, 0.07, 0.05, 0.035];
   const gridWidths = [1, 0.9, 0.85, 0.75, 0.7];
 
-  // 2–3. Hierarchical grid (drawn from finest to coarsest so unit lines stay crisp)
   if (axisOptions.showGrid) {
     for (let lvl = 4; lvl >= 0; lvl--) {
       if (lvl > 0 && !axisOptions.showMinorGrid) continue;
@@ -110,7 +193,7 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
       const yLines = ySub.ticks.filter((t) => t.level === lvl && !(lvl === 0 && t.isZero && axisOptions.showAxes));
       if (xLines.length === 0 && yLines.length === 0) continue;
 
-      ctx.strokeStyle = `rgba(${gridRgb}, ${gridAlphas[lvl]})`;
+      ctx.strokeStyle = lvl === 0 ? '#e8e8ee' : `rgba(15, 23, 42, ${gridAlphas[lvl]})`;
       ctx.lineWidth = gridWidths[lvl];
       ctx.beginPath();
       for (const t of xLines) {
@@ -127,44 +210,36 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
     }
   }
 
-  const origin = worldToScreen(0, 0, viewport, width, height);
-  const xAxisVisible = origin.y >= 0 && origin.y <= height;
-  const yAxisVisible = origin.x >= 0 && origin.x <= width;
   const axisX = Math.round(origin.x) + 0.5;
   const axisY = Math.round(origin.y) + 0.5;
 
-  // 4. Coordinate axes + arrows + hierarchical ticks (shorter & fainter per level)
   if (axisOptions.showAxes) {
     ctx.strokeStyle = palette.axis;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     if (xAxisVisible) {
       ctx.moveTo(0, axisY);
-      ctx.lineTo(width - 2, axisY);
+      ctx.lineTo(width, axisY);
     }
     if (yAxisVisible) {
       ctx.moveTo(axisX, height);
-      ctx.lineTo(axisX, 2);
+      ctx.lineTo(axisX, 0);
     }
     ctx.stroke();
 
     if (xAxisVisible) {
-      drawArrowHead(ctx, width - 1, axisY, 1, 0, palette.axis);
+      drawArrowHead(ctx, width, axisY, 1, 0, palette.axis);
     }
     if (yAxisVisible) {
-      drawArrowHead(ctx, axisX, 1, 0, -1, palette.axis);
+      drawArrowHead(ctx, axisX, 0, 0, -1, palette.axis);
     }
 
-    const tickHalfLen = [5.5, 4.2, 3.2, 2.3, 1.6];
-    const tickAlphas = theme === 'dark'
-      ? [0.95, 0.72, 0.55, 0.42, 0.30]
-      : [0.92, 0.70, 0.54, 0.40, 0.28];
-    const tickRgb = theme === 'dark' ? '203, 213, 225' : '51, 65, 85';
-
+    const tickHalfLen = [5, 4, 3, 2.2, 1.5];
+    const tickAlphas = [0.9, 0.65, 0.5, 0.35, 0.25];
     for (let lvl = 4; lvl >= 0; lvl--) {
       const half = tickHalfLen[lvl];
-      ctx.strokeStyle = `rgba(${tickRgb}, ${tickAlphas[lvl]})`;
-      ctx.lineWidth = lvl === 0 ? 1.15 : 0.9;
+      ctx.strokeStyle = `rgba(17, 17, 17, ${tickAlphas[lvl]})`;
+      ctx.lineWidth = lvl === 0 ? 1.1 : 0.85;
       ctx.beginPath();
       if (xAxisVisible) {
         for (const t of xSub.ticks) {
@@ -186,19 +261,16 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
     }
   }
 
-  // 5. Labels (pinned smoothly near edge when axis scrolls off-screen)
   if (axisOptions.showLabels) {
-    ctx.font = '500 11px "IBM Plex Mono", ui-monospace, monospace';
-
-    // X labels
+    ctx.font = '15px "Times New Roman", Times, serif';
     const xLabelBelow = origin.y < height - 24;
     const xLabelY = xAxisVisible
       ? xLabelBelow
         ? origin.y + 8
-        : origin.y - 18
+        : origin.y - 20
       : origin.y < 0
         ? 8
-        : height - 18;
+        : height - 20;
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
@@ -210,7 +282,6 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
       drawTextWithHalo(ctx, t.label, sx, xLabelY, palette);
     }
 
-    // Y labels
     const yLabelLeft = origin.x > 46;
     const yLabelX = yAxisVisible
       ? yLabelLeft
@@ -237,53 +308,74 @@ export function renderCoordinatePlane(params: RenderCanvasParams): void {
       drawTextWithHalo(ctx, t.label, yLabelX, sy, palette);
     }
 
-    // Origin label O & axis names x, y
     if (axisOptions.showAxes) {
-      ctx.font = 'italic 600 12px "IBM Plex Sans", sans-serif';
+      ctx.font = 'italic 18px "Times New Roman", Times, serif';
+      ctx.textBaseline = 'alphabetic';
       if (xAxisVisible && yAxisVisible) {
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'top';
-        drawTextWithHalo(ctx, 'O', clamp(origin.x - 7, 16, width - 8), clamp(origin.y + 6, 8, height - 18), palette);
+        ctx.textAlign = 'left';
+        drawTextWithHalo(ctx, 'O', clamp(origin.x - 16, 4, width - 18), clamp(origin.y + 17, 16, height - 4), palette);
       }
       if (xAxisVisible) {
-        ctx.textAlign = 'right';
-        ctx.textBaseline = origin.y < 24 ? 'top' : 'bottom';
-        const labelY = origin.y < 24 ? origin.y + 8 : origin.y - 8;
-        ctx.fillStyle = palette.axisName;
-        drawTextWithHalo(ctx, 'x', width - 10, labelY, palette);
+        ctx.textAlign = 'left';
+        drawTextWithHalo(ctx, 'x', width - 14, clamp(origin.y - 8, 16, height - 6), palette);
       }
       if (yAxisVisible) {
-        ctx.textAlign = origin.x > width - 26 ? 'right' : 'left';
-        ctx.textBaseline = 'top';
-        const labelX = origin.x > width - 26 ? origin.x - 10 : origin.x + 10;
-        ctx.fillStyle = palette.axisName;
-        drawTextWithHalo(ctx, 'y', labelX, 8, palette);
+        ctx.textAlign = 'left';
+        drawTextWithHalo(ctx, 'y', clamp(origin.x + 8, 6, width - 16), 14, palette);
       }
     }
   }
 
-  // 6. Pointer crosshair
   if (hover) {
-    const hx = Math.round(hover.screenX) + 0.5;
-    const hy = Math.round(hover.screenY) + 0.5;
-    ctx.save();
-    ctx.strokeStyle = palette.crosshair;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(hx, 0);
-    ctx.lineTo(hx, height);
-    ctx.moveTo(0, hy);
-    ctx.lineTo(width, hy);
-    ctx.stroke();
-
-    ctx.setLineDash([]);
-    ctx.fillStyle = palette.hoverDot;
-    ctx.beginPath();
-    ctx.arc(hover.screenX, hover.screenY, 3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    drawCrosshairLines(ctx, width, height, palette, hover);
   }
 
+  ctx.restore();
+}
+
+function drawCrosshairLines(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  palette: ThemePalette,
+  hover: PointerHoverState
+): void {
+  const hx = Math.round(hover.screenX) + 0.5;
+  const hy = Math.round(hover.screenY) + 0.5;
+  ctx.save();
+  ctx.strokeStyle = palette.crosshair;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(hx, 0);
+  ctx.lineTo(hx, height);
+  ctx.moveTo(0, hy);
+  ctx.lineTo(width, hy);
+  ctx.stroke();
+
+  ctx.setLineDash([]);
+  ctx.fillStyle = palette.hoverDot;
+  ctx.beginPath();
+  ctx.arc(hover.screenX, hover.screenY, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function renderCrosshairOverlay(params: {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  dpr: number;
+  theme: GraphTheme;
+  hover: PointerHoverState | null;
+}): void {
+  const { ctx, width, height, dpr, hover } = params;
+  if (width <= 0 || height <= 0) return;
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (hover) {
+    drawCrosshairLines(ctx, width, height, GRAPH_WHITE_PALETTE, hover);
+  }
   ctx.restore();
 }

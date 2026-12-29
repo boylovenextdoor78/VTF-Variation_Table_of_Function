@@ -93,11 +93,11 @@ export function QuotaNoticeOverlay({
             className="fixed inset-0 z-40 cursor-wait bg-transparent"
             aria-label="Hết lượt sử dụng trong ngày"
           />
-          <div className="fixed bottom-4 right-4 z-50 rounded-lg border border-cyan-400/50 bg-[#0b1120] p-1.5 shadow-2xl">
+          <div className="fixed bottom-4 right-4 z-50 rounded-[10px] border border-[#62C3CF]/40 bg-[#15181D] p-1">
             <button
               type="button"
               onClick={onOpenDonate}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded px-3 text-xs font-semibold text-[#96fada] hover:bg-cyan-500/15 whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-[6px] px-3 text-xs font-semibold text-[#62C3CF] hover:bg-[#1C7D8A]/15 whitespace-nowrap"
             >
               Ủng hộ dự án (QR)
             </button>
@@ -111,17 +111,17 @@ export function QuotaNoticeOverlay({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-lg border border-[#96fada]/35 bg-[#0b1120] p-6 shadow-2xl space-y-4">
-            <p className="text-sm leading-relaxed font-medium text-[#96fada]">
+          <div className="w-full max-w-lg rounded-[14px] border border-white/[0.12] bg-[#15181D] p-6 space-y-4">
+            <p className="text-sm leading-relaxed font-medium text-[#F2F4F7]">
               Kính mời quý khách quay lại app ngày hôm sau , chúng tôi đang trong quá trình kiểm kê và sửa lại web app ạ. (Vui lòng quay lại sau {revisitFormatted})
             </p>
 
-            <div className="border-t border-slate-800 pt-3.5">
+            <div className="border-t border-white/[0.08] pt-3.5">
               <DonateZaloBlock onOpenDonate={onOpenDonate} />
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <span className="font-mono text-xs text-[#96fada]/70 tabular-nums">
+              <span className="font-mono text-xs text-[#9BA3B0] tabular-nums">
                 {remainingToday <= 0
                   ? 'Số lượt còn lại hôm nay: 0'
                   : `Số lượt còn lại hôm nay: ${remainingToday}`}
@@ -131,12 +131,12 @@ export function QuotaNoticeOverlay({
                 <button
                   type="button"
                   onClick={onDismiss}
-                  className="rounded-md border border-[#96fada]/50 bg-[#96fada]/15 px-4 py-1.5 text-xs font-semibold text-[#96fada] transition-colors hover:bg-[#96fada]/25"
+                  className="rounded-[6px] border border-[#62C3CF]/40 bg-[#1C7D8A]/20 px-4 py-1.5 text-xs font-semibold text-[#62C3CF] transition-colors hover:bg-[#1C7D8A]/30"
                 >
                   Tắt
                 </button>
               ) : (
-                <span className="text-xs text-slate-400">Vui lòng đợi 2 giây...</span>
+                <span className="text-xs text-[#788292]">Vui lòng đợi 2 giây...</span>
               )}
             </div>
           </div>

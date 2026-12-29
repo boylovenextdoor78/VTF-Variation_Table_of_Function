@@ -1,0 +1,1564 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VTFs — Variation Table of Functions</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0E1013;
+      --surface: #15181D;
+      --surface-elevated: #1C2027;
+      --surface-hover: #232831;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --text: #F2F4F7;
+      --text-secondary: #9BA3B0;
+      --text-muted: #788292;
+      --accent: #1C7D8A;
+      --accent-hover: #23909F;
+      --accent-text: #62C3CF;
+      --positive: #5BB98C;
+      --negative: #DC7B84;
+      --highlight: #E0B46A;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      --font-math: "Cambria Math", "STIX Two Math", "Times New Roman", Georgia, serif;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      min-height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      padding-bottom: 8px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .brand-code {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .brand-sep {
+      color: var(--text-muted);
+    }
+
+    .brand-name {
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    .nav-link {
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-link:hover {
+      background: var(--surface-elevated);
+      color: var(--text);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .select-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .select-wrap::after {
+      content: "";
+      position: absolute;
+      right: 11px;
+      top: 50%;
+      width: 5px;
+      height: 5px;
+      border-right: 1.5px solid var(--text-secondary);
+      border-bottom: 1.5px solid var(--text-secondary);
+      transform: translateY(-65%) rotate(45deg);
+      pointer-events: none;
+    }
+
+    .select-control {
+      appearance: none;
+      -webkit-appearance: none;
+      height: 36px;
+      padding: 0 30px 0 11px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .select-control:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .select-control:focus-visible {
+      outline: none;
+      border-color: var(--accent-text);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .btn:focus-visible {
+      outline: none;
+      border-color: var(--accent-text);
+    }
+
+    .btn-primary {
+      height: 46px;
+      padding: 0 24px;
+      background: var(--accent);
+      border-color: transparent;
+      border-radius: var(--radius-md);
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: transparent;
+    }
+
+    .btn-text {
+      height: 28px;
+      padding: 0 9px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-text:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .main {
+      flex: 1;
+      padding: 20px 0 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .form-top {
+      padding: 16px;
+      display: flex;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .expr-box {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      height: 46px;
+      padding: 0 14px;
+      gap: 10px;
+      transition: border-color 0.15s ease;
+    }
+
+    .expr-box:focus-within {
+      border-color: var(--accent-text);
+    }
+
+    .expr-prefix {
+      font-family: var(--font-mono);
+      font-size: 14.5px;
+      color: var(--text-secondary);
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    .expr-input {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      font-family: var(--font-mono);
+      font-size: 15px;
+      color: var(--text);
+    }
+
+    .expr-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .form-bar {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .keypad {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .key-btn {
+      min-width: 40px;
+      height: 34px;
+      padding: 0 10px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--text);
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .key-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .controls-inline {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .inline-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .inline-label {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .controls-inline .select-control {
+      height: 34px;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1.25fr 1fr 0.85fr;
+    }
+
+    .summary-col {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .summary-col + .summary-col {
+      border-left: 1px solid var(--border);
+    }
+
+    .summary-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .math-display {
+      font-family: var(--font-math);
+      font-size: 19px;
+      line-height: 1.3;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      min-height: 40px;
+    }
+
+    .math-display--accent {
+      color: var(--accent-text);
+    }
+
+    .math-var {
+      font-style: italic;
+    }
+
+    .frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      font-size: 0.82em;
+      line-height: 1.25;
+      margin: 0 2px;
+    }
+
+    .frac-num {
+      padding: 0 4px 2px;
+      border-bottom: 1px solid currentColor;
+    }
+
+    .frac-den {
+      padding: 2px 4px 0;
+    }
+
+    .summary-sub {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .workspace-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 18px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .tab-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .tab-item {
+      position: relative;
+    }
+
+    .tab-item input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .tab-label {
+      display: inline-flex;
+      align-items: center;
+      height: 46px;
+      padding: 0 12px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .tab-label:hover {
+      color: var(--text);
+    }
+
+    .tab-item input:checked + .tab-label {
+      color: var(--text);
+      border-bottom-color: var(--accent-text);
+    }
+
+    .workspace-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+    }
+
+    .workspace-toolbar {
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .seg-option {
+      position: relative;
+    }
+
+    .seg-option input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .seg-label {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .seg-label:hover {
+      color: var(--text);
+    }
+
+    .seg-option input:checked + .seg-label {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .zoom-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      height: 34px;
+      overflow: hidden;
+    }
+
+    .zoom-btn {
+      width: 32px;
+      height: 100%;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 15px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .zoom-btn:hover {
+      background: var(--surface-elevated);
+      color: var(--text);
+    }
+
+    .zoom-val {
+      min-width: 50px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      line-height: 32px;
+    }
+
+    .workspace-stage {
+      background: var(--bg);
+      padding: 28px 20px;
+      overflow-x: auto;
+    }
+
+    .vt-table {
+      width: 100%;
+      min-width: 540px;
+      max-width: 660px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      display: grid;
+      grid-template-columns: 76px 48px 1fr 44px 1fr 80px 1fr 48px;
+      overflow: hidden;
+    }
+
+    .vt-cell {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-math);
+      font-size: 16px;
+      color: var(--text);
+    }
+
+    .vt-row-x {
+      height: 44px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .vt-row-df {
+      height: 44px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .vt-row-fx {
+      height: 164px;
+    }
+
+    .vt-head {
+      font-style: italic;
+      font-weight: 600;
+      border-right: 1px solid var(--border-strong);
+      background: var(--surface-elevated);
+    }
+
+    .vt-inf {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .vt-crit {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--highlight);
+    }
+
+    .vt-sign-neg {
+      font-family: var(--font-mono);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--negative);
+    }
+
+    .vt-sign-pos {
+      font-family: var(--font-mono);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--positive);
+    }
+
+    .vt-zero {
+      position: relative;
+      font-family: var(--font-mono);
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .vt-zero::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      border-left: 1px dashed var(--border-strong);
+      z-index: 0;
+    }
+
+    .vt-zero span {
+      position: relative;
+      z-index: 1;
+      background: var(--surface);
+      padding: 2px 4px;
+    }
+
+    .vt-bar-wrap {
+      align-items: stretch;
+      padding: 0;
+    }
+
+    .vt-double-bar {
+      width: 5px;
+      height: calc(100% + 1px);
+      border-left: 1px solid var(--text-secondary);
+      border-right: 1px solid var(--text-secondary);
+      display: block;
+    }
+
+    .vt-edge-top {
+      align-items: flex-start;
+      padding-top: 16px;
+    }
+
+    .vt-edge-bottom {
+      align-items: flex-end;
+      padding-bottom: 16px;
+    }
+
+    .vt-asym {
+      display: grid;
+      grid-template-columns: 1fr 5px 1fr;
+      align-items: stretch;
+      padding: 0;
+    }
+
+    .vt-asym-left {
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding: 16px 8px 0 0;
+    }
+
+    .vt-asym-right {
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      padding: 0 0 16px 8px;
+    }
+
+    .vt-arrow-cell {
+      position: relative;
+    }
+
+    .vt-arrow {
+      position: relative;
+      width: 104px;
+      height: 1.5px;
+      background: currentColor;
+      display: block;
+    }
+
+    .vt-arrow::after {
+      content: "";
+      position: absolute;
+      right: 1px;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      border-top: 1.5px solid currentColor;
+      border-right: 1.5px solid currentColor;
+      transform: translateY(-50%) rotate(45deg);
+    }
+
+    .vt-arrow--down {
+      color: var(--negative);
+      transform: rotate(43deg);
+    }
+
+    .vt-arrow--up {
+      color: var(--positive);
+      transform: rotate(-43deg);
+    }
+
+    .section-switch {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 4px;
+      gap: 4px;
+    }
+
+    .switch-opt {
+      position: relative;
+    }
+
+    .switch-opt input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .switch-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 38px;
+      padding: 6px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .switch-label:hover {
+      color: var(--text);
+    }
+
+    .switch-opt input:checked + .switch-label {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .count-pill {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .switch-opt input:checked + .switch-label .count-pill {
+      color: var(--accent-text);
+    }
+
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .section-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      padding: 0 2px;
+    }
+
+    .asymptote-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .asymptote-item {
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .asymptote-item + .asymptote-item {
+      border-left: 1px solid var(--border);
+    }
+
+    .asymptote-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .asymptote-label {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .asymptote-math {
+      font-family: var(--font-math);
+      font-size: 18px;
+      color: var(--text);
+    }
+
+    .points-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .point-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .point-head {
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .point-title {
+      font-family: var(--font-mono);
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .point-tag {
+      color: var(--highlight);
+    }
+
+    .point-role {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .point-row {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .point-row-main {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .point-row-label {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .point-value {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      color: var(--text);
+      word-break: break-all;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 14px 0;
+    }
+
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .footer-brand {
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    @media (max-width: 960px) {
+      .summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .summary-col:nth-child(odd) {
+        border-left: none;
+      }
+
+      .summary-col:nth-child(n + 3) {
+        border-top: 1px solid var(--border);
+      }
+    }
+
+    @media (max-width: 780px) {
+      .asymptote-grid,
+      .points-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .asymptote-item + .asymptote-item {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding: 0 16px;
+      }
+
+      .form-top {
+        flex-direction: column;
+      }
+
+      .summary-grid,
+      .section-switch {
+        grid-template-columns: 1fr;
+      }
+
+      .summary-col + .summary-col {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+    }
+
+    /* ===== VIỀN ỐNG: ôm header + nội dung; đáy ống ngay dưới bảng điểm đặc biệt ===== */
+    :root { --frame: 30px; }
+    body { display: block; }
+    .workspace-core { position: relative; padding: var(--frame); }
+    .workspace-core > main { width: 100%; padding-bottom: 0; }
+    .workspace-core > main > :last-child { margin-bottom: 0; }
+    #vtf-border { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2147483000; }
+    #vtf-clock { position: absolute; left: 50%; bottom: 12.5px; transform: translate(-50%, 50%); z-index: 2147483001; pointer-events: none; color: #fff; background: #0b0d10; border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 1px 14px; font: 600 14px/20px var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: .06em; white-space: pre; }
+    .footer { margin-top: 0; }
+    .credits { flex-basis: 100%; font-size: 12px; color: var(--text-muted); }
+    @media (max-width: 640px) { :root { --frame: 20px; } #vtf-clock { bottom: 8px; font-size: 12px; line-height: 16px; } }
+    @media print { #vtf-border, #vtf-clock { display: none; } }
+  </style>
+</head>
+<body>
+<div class="workspace-core">
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-group">
+        <a href="#" class="brand">
+          <span class="brand-code">VTFs</span>
+          <span class="brand-sep">—</span>
+          <span class="brand-name">Variation Table of Functions</span>
+        </a>
+        <a href="#" class="nav-link">Quy trình kỹ thuật</a>
+      </div>
+      <div class="topbar-actions">
+        <div class="select-wrap">
+          <select class="select-control" aria-label="Ngôn ngữ">
+            <option selected>Tiếng Việt</option>
+            <option>English</option>
+          </select>
+        </div>
+        <button type="button" class="btn">Ủng hộ dự án</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main">
+    <form class="panel" action="#" method="get">
+      <div class="form-top">
+        <div class="expr-box">
+          <label for="expr-input" class="expr-prefix">f(x) =</label>
+          <input
+            id="expr-input"
+            name="expression"
+            type="text"
+            class="expr-input"
+            value="(6x^3 - 9x - 3)/(x - 1)"
+            placeholder="Nhập biểu thức hàm số theo biến x"
+            autocomplete="off"
+            spellcheck="false"
+          >
+        </div>
+        <button type="submit" class="btn btn-primary">Phân tích</button>
+      </div>
+
+      <div class="form-bar">
+        <div class="keypad" role="group" aria-label="Ký hiệu toán học">
+          <button type="button" class="key-btn">√</button>
+          <button type="button" class="key-btn">|·|</button>
+          <button type="button" class="key-btn">x²</button>
+          <button type="button" class="key-btn">π</button>
+          <button type="button" class="key-btn">ln</button>
+          <button type="button" class="key-btn">sin</button>
+          <button type="button" class="key-btn">cos</button>
+          <button type="button" class="key-btn">tan</button>
+        </div>
+
+        <div class="controls-inline">
+          <div class="inline-field">
+            <label for="domain-select" class="inline-label">Miền</label>
+            <div class="select-wrap">
+              <select id="domain-select" name="domain" class="select-control">
+                <option selected>ℝ</option>
+                <option>(0; +∞)</option>
+                <option>[0; +∞)</option>
+                <option>[−π; π]</option>
+                <option>Tùy chỉnh</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="inline-field">
+            <label for="precision-select" class="inline-label">Chữ số</label>
+            <div class="select-wrap">
+              <select id="precision-select" name="precision" class="select-control">
+                <option>15</option>
+                <option selected>25</option>
+                <option>50</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="select-wrap">
+            <select name="preset" class="select-control" aria-label="Hàm mẫu">
+              <option selected>Hàm mẫu</option>
+              <option>Phân thức bậc 3 / bậc 1</option>
+              <option>Đa thức bậc 3</option>
+              <option>Hàm chứa căn thức</option>
+              <option>Hàm lượng giác</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </form>
+
+    <section class="panel" aria-label="Tóm tắt hàm số">
+      <div class="summary-grid">
+        <div class="summary-col">
+          <div class="summary-label">Hàm số</div>
+          <div class="math-display">
+            <span><span class="math-var">f</span>(<span class="math-var">x</span>) =</span>
+            <span class="frac">
+              <span class="frac-num">6<span class="math-var">x</span><sup>3</sup> − 9<span class="math-var">x</span> − 3</span>
+              <span class="frac-den"><span class="math-var">x</span> − 1</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="summary-col">
+          <div class="summary-label">Đạo hàm</div>
+          <div class="math-display">
+            <span><span class="math-var">f'</span>(<span class="math-var">x</span>) =</span>
+            <span class="frac">
+              <span class="frac-num">12<span class="math-var">x</span><sup>3</sup> − 18<span class="math-var">x</span><sup>2</sup> + 12</span>
+              <span class="frac-den"><span class="math-var">x</span><sup>2</sup> − 2<span class="math-var">x</span> + 1</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="summary-col">
+          <div class="summary-label">Tập xác định</div>
+          <div class="math-display math-display--accent">
+            <span><span class="math-var">D</span> = ℝ \ {1}</span>
+          </div>
+          <div class="summary-sub">(−∞; 1) ∪ (1; +∞)</div>
+        </div>
+
+        <div class="summary-col">
+          <div class="summary-label">Tập giá trị</div>
+          <div class="math-display">
+            <span>ℝ</span>
+          </div>
+          <div class="summary-sub">(−∞; +∞)</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Khung trực quan hóa">
+      <div class="workspace-head">
+        <div class="tab-bar" role="tablist">
+          <div class="tab-item">
+            <input type="radio" id="view-bbt" name="view-tab" checked>
+            <label for="view-bbt" class="tab-label">Bảng biến thiên</label>
+          </div>
+          <div class="tab-item">
+            <input type="radio" id="view-inter" name="view-tab">
+            <label for="view-inter" class="tab-label">Tương giao y = m</label>
+          </div>
+          <div class="tab-item">
+            <input type="radio" id="view-graph" name="view-tab">
+            <label for="view-graph" class="tab-label">Đồ thị hàm số</label>
+          </div>
+        </div>
+        <div class="workspace-actions">
+          <button type="button" class="btn">Sao chép</button>
+          <button type="button" class="btn">Xuất</button>
+        </div>
+      </div>
+
+      <div class="workspace-toolbar">
+        <div class="toolbar-group">
+          <div class="segmented" role="group" aria-label="Kiểu hiển thị miền gián đoạn">
+            <div class="seg-option">
+              <input type="radio" id="mode-split" name="domain-style" checked>
+              <label for="mode-split" class="seg-label">Tách miền</label>
+            </div>
+            <div class="seg-option">
+              <input type="radio" id="mode-hatch" name="domain-style">
+              <label for="mode-hatch" class="seg-label">Gạch chéo</label>
+            </div>
+          </div>
+
+          <div class="segmented" role="group" aria-label="Chế độ màu">
+            <div class="seg-option">
+              <input type="radio" id="theme-dark" name="canvas-theme" checked>
+              <label for="theme-dark" class="seg-label">Nền tối</label>
+            </div>
+            <div class="seg-option">
+              <input type="radio" id="theme-print" name="canvas-theme">
+              <label for="theme-print" class="seg-label">In học thuật</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="zoom-group" role="group" aria-label="Thu phóng">
+          <button type="button" class="zoom-btn" aria-label="Thu nhỏ">−</button>
+          <span class="zoom-val">100%</span>
+          <button type="button" class="zoom-btn" aria-label="Phóng to">+</button>
+        </div>
+      </div>
+
+      <div class="workspace-stage">
+        <div class="vt-table" role="img" aria-label="Bảng biến thiên của hàm số">
+          <div class="vt-cell vt-row-x vt-head">x</div>
+          <div class="vt-cell vt-row-x vt-inf">−∞</div>
+          <div class="vt-cell vt-row-x"></div>
+          <div class="vt-cell vt-row-x vt-crit">x₁</div>
+          <div class="vt-cell vt-row-x"></div>
+          <div class="vt-cell vt-row-x">1</div>
+          <div class="vt-cell vt-row-x"></div>
+          <div class="vt-cell vt-row-x vt-inf">+∞</div>
+
+          <div class="vt-cell vt-row-df vt-head">f'(x)</div>
+          <div class="vt-cell vt-row-df"></div>
+          <div class="vt-cell vt-row-df vt-sign-neg">−</div>
+          <div class="vt-cell vt-row-df vt-zero"><span>0</span></div>
+          <div class="vt-cell vt-row-df vt-sign-pos">+</div>
+          <div class="vt-cell vt-row-df vt-bar-wrap"><span class="vt-double-bar"></span></div>
+          <div class="vt-cell vt-row-df vt-sign-pos">+</div>
+          <div class="vt-cell vt-row-df"></div>
+
+          <div class="vt-cell vt-row-fx vt-head">f(x)</div>
+          <div class="vt-cell vt-row-fx vt-edge-top vt-inf">+∞</div>
+          <div class="vt-cell vt-row-fx vt-arrow-cell"><span class="vt-arrow vt-arrow--down"></span></div>
+          <div class="vt-cell vt-row-fx vt-edge-bottom vt-crit">y₁</div>
+          <div class="vt-cell vt-row-fx vt-arrow-cell"><span class="vt-arrow vt-arrow--up"></span></div>
+          <div class="vt-cell vt-row-fx vt-asym">
+            <div class="vt-asym-left"><span class="vt-inf">+∞</span></div>
+            <span class="vt-double-bar"></span>
+            <div class="vt-asym-right"><span class="vt-inf">−∞</span></div>
+          </div>
+          <div class="vt-cell vt-row-fx vt-arrow-cell"><span class="vt-arrow vt-arrow--up"></span></div>
+          <div class="vt-cell vt-row-fx vt-edge-top vt-inf">+∞</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="section-switch" role="tablist">
+      <div class="switch-opt">
+        <input type="radio" id="detail-crit" name="detail-tab" checked>
+        <label for="detail-crit" class="switch-label">
+          <span>Cực trị &amp; Tiệm cận</span>
+          <span class="count-pill">2</span>
+        </label>
+      </div>
+      <div class="switch-opt">
+        <input type="radio" id="detail-roots" name="detail-tab">
+        <label for="detail-roots" class="switch-label">
+          <span>Nghiệm f(x) = 0</span>
+          <span class="count-pill">3</span>
+        </label>
+      </div>
+    </div>
+
+    <section class="section-block">
+      <h2 class="section-title">Tiệm cận</h2>
+      <div class="panel asymptote-grid">
+        <div class="asymptote-item">
+          <div class="asymptote-info">
+            <span class="asymptote-label">Tiệm cận đứng</span>
+            <span class="asymptote-math"><span class="math-var">x</span> = 1</span>
+          </div>
+          <button type="button" class="btn-text">Sao chép</button>
+        </div>
+
+        <div class="asymptote-item">
+          <div class="asymptote-info">
+            <span class="asymptote-label">Tiệm cận cong</span>
+            <span class="asymptote-math"><span class="math-var">y</span> = 6<span class="math-var">x</span><sup>2</sup> + 6<span class="math-var">x</span> − 3</span>
+          </div>
+          <button type="button" class="btn-text">Sao chép</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <h2 class="section-title">Điểm đặc biệt</h2>
+      <div class="points-grid">
+        <article class="point-card">
+          <div class="point-head">
+            <div class="point-title">
+              <span class="point-tag">x₁</span> ≈ −0.6776506988...
+            </div>
+            <span class="point-role">Cực tiểu địa phương</span>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Hoành độ x₁</span>
+              <span class="point-value">-0.6776506988040599549626439</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Tung độ y₁ = f(x₁)</span>
+              <span class="point-value">-0.7342115473866458866485461</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+        </article>
+
+        <article class="point-card">
+          <div class="point-head">
+            <div class="point-title">x = 1</div>
+            <span class="point-role">Điểm gián đoạn vô cực</span>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Giới hạn trái</span>
+              <span class="point-value">lim(x → 1⁻) = +∞</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Giới hạn phải</span>
+              <span class="point-value">lim(x → 1⁺) = −∞</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+<time id="vtf-clock"></time>
+</div>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="footer-brand">VTFs</span>
+      <span>Author: Lê Hoàng Minh (đóng góp 34%)</span>
+      <span class="credits">Gemini A.I Studio (Gemini 4 Hydrogen): đóng góp code 48% (toàn phần viết code). Tài liệu toán học dùng cho web: 2,25%. Các giáo viên các trường THPT khắp TP.HCM cùng các tài liệu của họ: đóng góp 15,75%.</span>
+    </div>
+  </footer>
+<canvas id="vtf-border" aria-hidden="true"></canvas>
+<script>
+(() => {
+  'use strict';
+  const cv = document.getElementById('vtf-border'), g = cv.getContext('2d');
+  const frameEl = document.querySelector('.workspace-core'), clockEl = document.getElementById('vtf-clock');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const PERIOD = 120, FLUSH = 3.6, BINS = 1024, WINDOW = 10, SPEED = 230;
+  let W, H, VW, VH, dpr, T, gap, R, r, L, segs, N, nodes, clip;
+  let phase = 0, last = 0, forced = -1, lastCycle = Math.floor(Date.now() / 1000 / PERIOD);
+  let handS = [0], clockAt = 0, regrow = 1;
+  const cdf = new Float64Array(BINS + 1);
+
+  // --- Chu vi: 4 đoạn thẳng + 4 cung 90°, tham số hóa theo chiều dài cung ---
+  function buildPath() {
+    const a = gap + T / 2, x0 = a, y0 = a, x1 = W - a, y1 = H - a;
+    r = Math.max(R - T / 2, T * 0.75);
+    const w = x1 - x0 - 2 * r, h = y1 - y0 - 2 * r, q = Math.PI * r / 2, P = Math.PI;
+    segs = [
+      { len: w, x: x0 + r, y: y0, dx: 1, dy: 0 }, { len: q, cx: x1 - r, cy: y0 + r, a: -P / 2 },
+      { len: h, x: x1, y: y0 + r, dx: 0, dy: 1 }, { len: q, cx: x1 - r, cy: y1 - r, a: 0 },
+      { len: w, x: x1 - r, y: y1, dx: -1, dy: 0 }, { len: q, cx: x0 + r, cy: y1 - r, a: P / 2 },
+      { len: h, x: x0, y: y1 - r, dx: 0, dy: -1 }, { len: q, cx: x0 + r, cy: y0 + r, a: P }
+    ];
+    L = 2 * (w + h) + 4 * q;
+  }
+  // v > 0 hướng ra ngoài
+  function place(s, v, out) {
+    s = ((s % L) + L) % L;
+    for (const p of segs) {
+      if (s > p.len) { s -= p.len; continue; }
+      if (p.a === undefined) { out.x = p.x + p.dx * s + p.dy * v; out.y = p.y + p.dy * s - p.dx * v; }
+      else { const t = p.a + s / r; out.x = p.cx + Math.cos(t) * (r + v); out.y = p.cy + Math.sin(t) * (r + v); }
+      return out;
+    }
+    return place(0, v, out);
+  }
+
+  // --- Đồng hồ ẩn: chiếu tia từ tâm màn hình ra viền ---
+  function updateClock() {
+    const d = new Date(), m = d.getMinutes() + d.getSeconds() / 60;
+    const two = n => String(n).padStart(2, '0');
+    clockEl.textContent = `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}  ·  ${[d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join(':')}`;
+    const tmp = {};
+    [m * 6].forEach((deg, k) => {
+      const t = deg * Math.PI / 180, ux = Math.sin(t), uy = -Math.cos(t);
+      let best = -2;
+      for (let s = 0; s < L; s += 3) {
+        place(s, 0, tmp);
+        const x = tmp.x - W / 2, y = tmp.y - H / 2, c = (x * ux + y * uy) / Math.hypot(x, y);
+        if (c > best) { best = c; handS[k] = s; }
+      }
+    });
+  }
+
+  const around = (a, b) => { let d = Math.abs(a - b) % L; return d > L / 2 ? L - d : d; };
+  const bell = (d, w) => Math.exp(-d * d / (w * w));
+
+  // --- Nhiễu động lốc xoáy ---
+  function flushState(now) {
+    const cycle = Math.floor(Date.now() / 1000 / PERIOD);
+    if (cycle !== lastCycle) { lastCycle = cycle; forced = now; }
+    if (forced < 0) return null;
+    const t = (now - forced) / 1000 / FLUSH;
+    if (t >= 1) { forced = -1; regrow = 0; return null; }
+    return { front: t * t * (3 - 2 * t) * L * 1.35, env: Math.sin(Math.PI * t) };
+  }
+
+  // Mật độ rho(s): vận tốc tỉ lệ 1/rho nên đỉnh tự dồn lại ở hai miền kim
+  function updateDensity(fl) {
+    const centers = handS.slice(), weight = [regrow];
+    if (fl) for (let k = 0; k < 1; k++) {
+      const past = fl.front - handS[k];
+      weight[k] = 1;
+      if (past > 0) { centers[k] = fl.front % L; weight[k] = Math.max(0, 1 - past / (L * 0.45)); }
+    }
+    const sigma = Math.min(90, L * 0.035);
+    for (let i = 0; i < BINS; i++) {
+      const s = (i + 0.5) / BINS * L;
+      cdf[i + 1] = cdf[i] + 1 + 2.4 * weight[0] * bell(around(s, centers[0]), sigma);
+    }
+    return { centers, weight, sigma };
+  }
+  function invert(p) {
+    const target = p * cdf[BINS];
+    let lo = 0, hi = BINS;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cdf[m] <= target) lo = m; else hi = m; }
+    return (lo + (target - cdf[lo]) / (cdf[hi] - cdf[lo])) / BINS * L;
+  }
+
+  // --- Delaunay cục bộ trên dải (s, v): sắp theo s, chỉ xét WINDOW đỉnh kế tiếp ---
+  function triangulate(P) {
+    const n = N, tris = [];
+    const X = i => P[(i + n) % n].s + (i >= n ? L : i < 0 ? -L : 0);
+    const at = i => P[(i + n) % n];
+    for (let i = 0; i < n; i++) {
+      const A = P[i], ax = A.s, ay = A.v;
+      for (let j = i + 1; j < i + WINDOW; j++) {
+        const bx = X(j) - ax, by = at(j).v - ay;
+        if (bx > 48) break;
+        for (let k = j + 1; k <= i + WINDOW; k++) {
+          const cx = X(k) - ax, cy = at(k).v - ay;
+          if (cx > 48) break;
+          const D = 2 * (bx * cy - by * cx);
+          if (Math.abs(D) < 1e-6) continue;
+          const b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+          const ux = (cy * b2 - by * c2) / D, uy = (bx * c2 - cx * b2) / D;
+          const rr = ux * ux + uy * uy, rad = Math.sqrt(rr), ox = ax + ux, oy = ay + uy;
+          let empty = true;
+          // đường tròn ngoại tiếp rỗng: chỉ cần duyệt các đỉnh có s trong [ox-rad, ox+rad]
+          for (let dir = -1; dir <= 1 && empty; dir += 2) {
+            for (let m = dir < 0 ? i - 1 : i + 1; Math.abs(m - i) < n / 2; m += dir) {
+              const mx = X(m);
+              if (dir < 0 ? mx < ox - rad : mx > ox + rad) break;
+              if (m === j || m === k) continue;
+              const dx = mx - ox, dy = at(m).v - oy;
+              if (dx * dx + dy * dy < rr - 1e-7) { empty = false; break; }
+            }
+          }
+          if (empty) tris.push(i, j % n, k % n);
+        }
+      }
+    }
+    return tris;
+  }
+
+  // --- Vỏ thủy tinh vẽ sẵn một lần ---
+  function ring(path, inset, radius) { path.roundRect(inset, inset, W - 2 * inset, H - 2 * inset, Math.max(2, radius)); }
+  function buildClip() { clip = new Path2D(); ring(clip, gap, R); ring(clip, gap + T, R - T); }
+  function rims() {
+    for (const [inset, lw, a] of [[gap, 1.4, 0.45], [gap + T, 1, 0.3], [gap + 3, 0.5, 0.18]]) {
+      g.lineWidth = lw; g.strokeStyle = `rgba(220,242,255,${a})`;
+      g.beginPath(); ring(g, inset, R - (inset - gap)); g.stroke();
+    }
+  }
+
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    VW = innerWidth; VH = innerHeight;
+    W = frameEl.clientWidth; H = frameEl.offsetHeight;
+    const small = VW <= 640;
+    T = small ? 8 : 13; gap = small ? 4 : 6; R = small ? 16 : 24;
+    cv.width = VW * dpr; cv.height = VH * dpr;
+    buildPath(); buildClip();
+    N = Math.min(900, Math.max(80, Math.round(L / (T > 10 ? 10 : 12))));
+    nodes = Array.from({ length: N }, (_, i) => ({
+      u: (i + 0.2 + Math.random() * 0.6) / N,
+      base: ((i % 3) - 1) * 0.42 * T + (Math.random() - 0.5) * 0.18 * T,
+      amp: T * (0.08 + Math.random() * 0.17), w: 1 + Math.random() * 2.2, ph: Math.random() * 6.283,
+      s: 0, v: 0, x: 0, y: 0, heat: 0, hand: 0
+    }));
+    updateClock();
+  }
+
+  const COLORS = ['214,148,52', '255,196,80'];    // hổ phách; cụm kim phút sáng hơn
+  const ALPHA = [[0.07, 0.38], [0.20, 0.70], [0.34, 0.95]];     // [mặt, cạnh]
+
+  function frame(ms) {
+    const dt = Math.min(0.05, (ms - last) / 1000 || 0); last = ms;
+    if (ms - clockAt > 1000) { clockAt = ms; updateClock(); }
+    const fl = flushState(ms);
+    if (!fl) regrow = Math.min(1, regrow + dt / 2.5);
+    const den = updateDensity(fl);
+    const speed = SPEED * (reduce.matches ? 0.1 : 1) * (fl && !reduce.matches ? 1 + 4.5 * fl.env : 1);
+    phase = (phase + speed * dt / L) % 1;
+
+    const t = ms / 1000;
+    for (const p of nodes) {
+      p.s = invert((p.u + phase) % 1);
+      p.v = p.base + p.amp * Math.sin(t * p.w + p.ph);
+      if (fl && !reduce.matches) {
+        const near = bell(around(p.s, fl.front % L), 130) * fl.env;
+        p.v += near * T * 0.55 * Math.sin((p.s - fl.front) / 17 + p.ph * 0.3);
+      }
+      p.heat = den.weight[0] * bell(around(p.s, den.centers[0]), den.sigma); p.hand = 1;
+      place(p.s, p.v, p);
+    }
+    nodes.sort((a, b) => a.s - b.s);
+    const tris = triangulate(nodes);
+
+    const fills = [], lines = [];
+    for (let k = 0; k < 6; k++) { fills.push(new Path2D()); lines.push(new Path2D()); }
+    for (let i = 0; i < tris.length; i += 3) {
+      const a = nodes[tris[i]], b = nodes[tris[i + 1]], c = nodes[tris[i + 2]];
+      const top = a.heat > b.heat ? (a.heat > c.heat ? a : c) : (b.heat > c.heat ? b : c);
+      const level = top.heat > 0.55 ? 2 : top.heat > 0.18 ? 1 : 0;
+      const key = (level ? top.hand : 0) * 3 + level;
+      for (const path of [fills[key], lines[key]]) { path.moveTo(a.x, a.y); path.lineTo(b.x, b.y); path.lineTo(c.x, c.y); path.closePath(); }
+    }
+
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.setTransform(dpr, 0, 0, dpr, -scrollX * dpr, -scrollY * dpr);
+    g.fillStyle = 'rgba(255,184,76,.06)'; g.fill(clip, 'evenodd');
+    g.save(); g.clip(clip, 'evenodd');
+    g.lineWidth = 0.8;
+    for (let k = 0; k < 6; k++) {
+      const color = COLORS[(k / 3) | 0], [fa, la] = ALPHA[k % 3];
+      g.fillStyle = `rgba(${color},${fa})`; g.fill(fills[k]);
+      g.strokeStyle = `rgba(${color},${la})`; g.stroke(lines[k]);
+    }
+    for (const p of nodes) {
+      const hot = p.heat > 0.18;
+      g.fillStyle = `rgb(${COLORS[hot ? p.hand : 0]})`;
+      const d = hot ? 2.6 : 1.5; g.fillRect(p.x - d / 2, p.y - d / 2, d, d);
+    }
+    g.restore();
+    rims();
+    api.triangles = tris.length / 3;
+    requestAnimationFrame(frame);
+  }
+
+  const api = window.vtfBorder = { flush() { forced = performance.now(); }, triangles: 0 };
+  addEventListener('resize', resize);
+  new ResizeObserver(resize).observe(frameEl);
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

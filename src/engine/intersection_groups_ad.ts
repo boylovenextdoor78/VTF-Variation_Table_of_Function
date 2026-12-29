@@ -221,6 +221,8 @@ export interface AdvancedDiscussionRow {
   type: 'interval' | 'point';
   minBound: NumOrInf;
   maxBound: NumOrInf;
+  leftInclusive?: boolean;
+  rightInclusive?: boolean;
   sampleM: number;
   /** Exact 64-digit decimal string of sampleM for lossless click-to-jump */
   sampleMDec?: string;
@@ -261,8 +263,166 @@ export const MATH_HI = 40;
 export const ZERO_RES_TOL = new BigD('1e-45');
 const ROOT_DEDUP_TOL = new BigD('1e-10');
 
-export const isNumOk = (v: number): boolean => Number.isFinite(v) && Math.abs(v) < 1e8;
+export const isNumOk = (v: number): boolean => Number.isFinite(v) && Math.abs(v) < 1e12;
 export const snapZeroNum = (v: number): number => (Math.abs(v) < 1e-11 ? 0 : v);
+
+export function getNaturalDomainSpans(model: MathematicalDataModel): DomainInterval[] {
+  const nat = model.naturalDomainDescription?.intervals;
+  if (nat && nat.length > 0) return nat;
+  return model.effectiveDomainIntervals ?? [];
+}
+
+export function getModelPeriodicInfo(model: MathematicalDataModel): {
+  isPeriodic: boolean;
+  period: number;
+  periodText: string;
+} {
+  const p = model.periodicity;
+  if (
+    p &&
+    p.isPeriodic &&
+    typeof p.periodNumeric === 'number' &&
+    Number.isFinite(p.periodNumeric) &&
+    p.periodNumeric > 1e-9
+  ) {
+    return {
+      isPeriodic: true,
+      period: p.periodNumeric,
+      periodText: p.periodExact?.unicode ?? formatThreshold25(p.periodNumeric, model.locale ?? 'vi'),
+    };
+  }
+  return { isPeriodic: false, period: 0, periodText: '' };
+}
+
+export function intersectDomainWithInterval(
+  spans: DomainInterval[],
+  lo: number,
+  hi: number,
+  loIncl: boolean,
+  hiIncl: boolean
+): DomainInterval[] {
+  const base: DomainInterval[] =
+    spans.length > 0
+      ? spans
+      : [
+          {
+            left: { numeric: -Infinity, decimalStr: '−∞', inclusive: false, isInfinity: 'neg' },
+            right: { numeric: Infinity, decimalStr: '+∞', inclusive: false, isInfinity: 'pos' },
+          },
+        ];
+  const out: DomainInterval[] = [];
+  for (const s of base) {
+    let L = s.left.numeric;
+    let Li = s.left.inclusive;
+    if (lo > L + 1e-13) {
+      L = lo;
+      Li = loIncl;
+    } else if (Math.abs(lo - L) <= 1e-13) {
+      Li = Li && loIncl;
+    }
+
+    let R = s.right.numeric;
+    let Ri = s.right.inclusive;
+    if (hi < R - 1e-13) {
+      R = hi;
+      Ri = hiIncl;
+    } else if (Math.abs(hi - R) <= 1e-13) {
+      Ri = Ri && hiIncl;
+    }
+
+    if (L < R - 1e-13) {
+      out.push({
+        left: {
+          numeric: L,
+          decimalStr: L === -Infinity ? '−∞' : String(L),
+          inclusive: Number.isFinite(L) ? Li : false,
+          isInfinity: L === -Infinity ? 'neg' : undefined,
+        },
+        right: {
+          numeric: R,
+          decimalStr: R === Infinity ? '+∞' : String(R),
+          inclusive: Number.isFinite(R) ? Ri : false,
+          isInfinity: R === Infinity ? 'pos' : undefined,
+        },
+      });
+    } else if (Math.abs(L - R) <= 1e-13 && Number.isFinite(L) && Li && Ri) {
+      out.push({
+        left: { numeric: L, decimalStr: String(L), inclusive: true },
+        right: { numeric: L, decimalStr: String(L), inclusive: true },
+        isSinglePoint: true,
+      });
+    }
+  }
+  return out;
+}
+
+export function formatIntervalNotation(
+  lo: number,
+  hi: number,
+  loIncl: boolean,
+  hiIncl: boolean,
+  locale: VTFsLocale
+): string {
+  const isEn = locale === 'en';
+  const fmt = (v: number) =>
+    v === -Infinity ? '−∞' : v === Infinity ? '+∞' : formatNumCompact(v, locale);
+  const lb = lo === -Infinity ? (isEn ? ']' : '(') : loIncl ? '[' : isEn ? ']' : '(';
+  const rb = hi === Infinity ? (isEn ? '[' : ')') : hiIncl ? ']' : isEn ? '[' : ')';
+  return `${lb}${fmt(lo)}${isEn ? ', ' : '; '}${fmt(hi)}${rb}`;
+}
+
+export function formatShort6(valText: string): string {
+  const s = valText.trim();
+  const num = Number(s.replace(/−/g, '-'));
+  if (!Number.isFinite(num)) return s;
+  if (Math.abs(num) < 1e-14) return '0';
+  if (Math.abs(num) >= 1e6 || Math.abs(num) < 1e-4) {
+    return num.toExponential(4).replace('-', '−');
+  }
+  return Number(num.toPrecision(6)).toString().replace('-', '−');
+}
+
+export function computeIntegerMStats(
+  rows: AdvancedDiscussionRow[],
+  matches: (rc: number | 'Inf' | 'Unsupported', row: AdvancedDiscussionRow) => boolean,
+  alpha: number,
+  beta: number
+): { count: number; sum: number; values: number[]; truncated: boolean } {
+  const lo = Math.ceil(Math.min(alpha, beta));
+  const hi = Math.floor(Math.max(alpha, beta));
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi < lo) {
+    return { count: 0, sum: 0, values: [], truncated: false };
+  }
+  const maxSpan = 2000;
+  const truncated = hi - lo + 1 > maxSpan;
+  const end = truncated ? lo + maxSpan - 1 : hi;
+  const values: number[] = [];
+  let sum = 0;
+
+  for (let m = lo; m <= end; m++) {
+    const row = rows.find((r) => {
+      if (r.type === 'point') {
+        return typeof r.minBound === 'number' && Math.abs(m - r.minBound) < 1e-9;
+      }
+      const li = Boolean(r.leftInclusive);
+      const ri = Boolean(r.rightInclusive);
+      const okL =
+        r.minBound === '-Inf'
+          ? true
+          : typeof r.minBound === 'number' && (li ? m >= r.minBound - 1e-9 : m > r.minBound + 1e-9);
+      const okR =
+        r.maxBound === '+Inf'
+          ? true
+          : typeof r.maxBound === 'number' && (ri ? m <= r.maxBound + 1e-9 : m < r.maxBound - 1e-9);
+      return okL && okR;
+    });
+    if (row && matches(row.rootCount, row)) {
+      values.push(m);
+      sum += m;
+    }
+  }
+  return { count: values.length, sum, values, truncated };
+}
 
 export function isInSpans(x: number, spans: DomainInterval[]): boolean {
   if (spans.length === 0) return true;
@@ -314,8 +474,9 @@ function isRootGenuineFloat(
   if (!isNumOk(h0)) return false;
   const scale = Math.max(1, Math.abs(scaleRef));
   if (Math.abs(h0) > 1e-4 * scale) return false;
-  const hl = hFn(xr - 1e-6);
-  const hr = hFn(xr + 1e-6);
+  const eps = Math.min(1e-6, Math.max(1e-12, Math.abs(xr) * 1e-3));
+  const hl = hFn(xr - eps);
+  const hr = hFn(xr + eps);
   if (isNumOk(hl) && Math.abs(hl) > 0.3 * scale) return false;
   if (isNumOk(hr) && Math.abs(hr) > 0.3 * scale) return false;
   if (!isNumOk(hl) && !isNumOk(hr)) return false;
@@ -323,25 +484,132 @@ function isRootGenuineFloat(
 }
 
 /**
+ * Confirms in high-precision BigD that xCand is a genuine root of h(x) = 0,
+ * NOT a decaying exponential tail like exp(x) -> 0 as x -> -∞ or x*exp(-x) -> 0 as x -> +∞.
+ * Accepts ONLY:
+ *  (a) a strict sign change across [xCand - δ, xCand + δ] (odd multiplicity / crossing),
+ *  (b) a verified strict local minimum of |h| with |h(xCand)| tiny (even multiplicity / tangency), or
+ *  (c) an exact analytic zero h(xCand) === 0 that is NOT strictly monotonic around xCand.
+ */
+function isConfirmedRootDecimal(
+  xCand: BigDValue,
+  hDec: (x: BigDValue) => BigDValue | null,
+  targetDec: BigDValue
+): boolean {
+  const h0 = hDec(xCand);
+  if (!isBigDFiniteReasonable(h0)) return false;
+  const scale = BigD.max(1, targetDec.abs());
+  if (h0.abs().gt(scale.times('1e-18'))) return false;
+
+  const baseMag = BigD.max(1, xCand.abs());
+  const deltaScales = ['1e-5', '1e-7', '1e-10', '1e-14', '1e-20'];
+
+  for (const ds of deltaScales) {
+    const delta = baseMag.times(ds);
+    const hL = hDec(xCand.minus(delta));
+    const hR = hDec(xCand.plus(delta));
+    if (!isBigDFiniteReasonable(hL) || !isBigDFiniteReasonable(hR)) continue;
+
+    // (a) Strict sign change (true crossing root, e.g. x*exp(-x)=0 at x=0, x+1/x=1000)
+    if ((hL.gt(0) && hR.lt(0)) || (hL.lt(0) && hR.gt(0))) {
+      return true;
+    }
+
+    // (b) Strict local minimum of |h| touching 0 (e.g. x^2*exp(x)=0 at x=0, (x-2)^2=0 at x=2)
+    //     Strictly rejects monotonic tails where |hL| < |h0| < |hR| or |hL| > |h0| > |hR|.
+    const aL = hL.abs();
+    const a0 = h0.abs();
+    const aR = hR.abs();
+    if (aL.gt(a0) && aR.gt(a0)) {
+      return true;
+    }
+
+    // (c) If strictly monotonic on both sides with same sign (vanishing tail), reject!
+    if ((aL.lt(a0) && a0.lt(aR)) || (aL.gt(a0) && a0.gt(aR))) {
+      return false;
+    }
+    if (aL.lte(a0) && a0.lte(aR) && aL.lt(aR)) {
+      return false;
+    }
+    if (aL.gte(a0) && a0.gte(aR) && aL.gt(aR)) {
+      return false;
+    }
+  }
+
+  // Fallback for one-sided domain boundary endpoints (e.g. sqrt(x) = 0 at x = 0):
+  // accept ONLY if h0 is truly exact zero (=== 0) in 64-digit BigD and at least one side is outside domain.
+  if (h0.isZero()) {
+    const delta = baseMag.times('1e-6');
+    const hL = hDec(xCand.minus(delta));
+    const hR = hDec(xCand.plus(delta));
+    const lOk = isBigDFiniteReasonable(hL);
+    const rOk = isBigDFiniteReasonable(hR);
+    if (lOk !== rOk) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Generates geometrically/logarithmically dense points approaching finite domain
+ * endpoints/excluded poles so steep roots near vertical asymptotes (e.g. x+1/x=1000 -> x≈0.001)
+ * are never skipped.
+ */
+function buildNearBoundaryPoints(
+  loBound: number,
+  hiBound: number,
+  spans: DomainInterval[]
+): number[] {
+  const anchors = new Set<number>();
+  for (const sp of spans) {
+    if (Number.isFinite(sp.left.numeric)) anchors.add(sp.left.numeric);
+    if (Number.isFinite(sp.right.numeric)) anchors.add(sp.right.numeric);
+  }
+  const extra: number[] = [];
+  for (const p of anchors) {
+    for (let exp = 0; exp >= -9; exp--) {
+      const base = Math.pow(10, exp);
+      // 8 log-spaced steps per decade approaching p from both sides
+      for (let s = 1; s <= 8; s++) {
+        const d = base * (s / 8);
+        const l = p - d;
+        const r = p + d;
+        if (l >= loBound - 1e-12 && l <= hiBound + 1e-12) extra.push(l);
+        if (r >= loBound - 1e-12 && r <= hiBound + 1e-12) extra.push(r);
+      }
+    }
+  }
+  return extra;
+}
+
+/**
  * Solves fn(x) = target on a mathematical domain in 64-digit BigD precision,
  * catching crossings, tangencies/extrema, and closed domain endpoints while
- * strictly rejecting vertical asymptotes and jump discontinuities.
+ * strictly rejecting vertical asymptotes, jump discontinuities, and vanishing tails.
  */
-export function solveLevelSetDecimal(
+export interface LevelSetRoot {
+  xDec: BigDValue;
+  exact: boolean;
+  multiplicity?: number;
+}
+
+export interface LevelSetResult {
+  roots: LevelSetRoot[];
+  infinite: boolean;
+  periodicFamilyText?: string;
+  truncated?: boolean;
+}
+
+function solveOnBoundedGrid(
   evalNum: (x: number) => number,
   evalDec: (x: BigDValue) => BigDValue | null,
   targetDec: BigDValue,
-  options?: {
-    xMin?: number;
-    xMax?: number;
-    hintXs?: number[];
-    domainSpans?: DomainInterval[];
-    nonNegativeOnly?: boolean;
-  }
-): { roots: Array<{ xDec: BigDValue; exact: boolean }>; infinite: boolean } {
-  const loBound = Math.max(MATH_LO, options?.nonNegativeOnly ? 0 : options?.xMin ?? MATH_LO);
-  const hiBound = Math.min(MATH_HI, options?.xMax ?? MATH_HI);
-  const spans = options?.domainSpans ?? [];
+  loBound: number,
+  hiBound: number,
+  spans: DomainInterval[],
+  hintXs?: number[],
+  nonNegativeOnly?: boolean
+): { roots: LevelSetRoot[]; infinite: boolean } {
   const targetNum = targetDec.toNumber();
 
   const hNum = (x: number) => {
@@ -360,7 +628,39 @@ export function solveLevelSetDecimal(
     return v.minus(targetDec);
   };
 
-  const rawGrid = buildScanGrid(options?.hintXs).filter((x) => x >= loBound - 1e-12 && x <= hiBound + 1e-12);
+  // Build adaptive grid covering [loBound, hiBound] cleanly (not limited to ±40)
+  const span = Math.max(1e-6, hiBound - loBound);
+  const unsortedGrid: number[] = [];
+  if (loBound >= -40 && hiBound <= 40) {
+    for (const x of buildScanGrid(hintXs)) {
+      if (x >= loBound - 1e-12 && x <= hiBound + 1e-12) unsortedGrid.push(x);
+    }
+  } else {
+    const steps = Math.min(2600, Math.max(800, Math.ceil(span * 18)));
+    for (let i = 0; i <= steps; i++) {
+      unsortedGrid.push(loBound + (span * i) / steps);
+    }
+    if (hintXs) {
+      for (const hx of hintXs) {
+        if (Number.isFinite(hx) && hx >= loBound - 1e-12 && hx <= hiBound + 1e-12) {
+          unsortedGrid.push(hx);
+        }
+      }
+    }
+  }
+  // Augment densely approaching every finite domain endpoint / excluded pole
+  if (spans.length > 0) {
+    for (const x of buildNearBoundaryPoints(loBound, hiBound, spans)) {
+      unsortedGrid.push(x);
+    }
+  }
+  unsortedGrid.sort((a, b) => a - b);
+  const rawGrid: number[] = [];
+  for (const x of unsortedGrid) {
+    if (rawGrid.length === 0 || x - rawGrid[rawGrid.length - 1] > 1e-12) {
+      rawGrid.push(x);
+    }
+  }
   if (rawGrid.length === 0 || rawGrid[0] > loBound + 1e-12) rawGrid.unshift(loBound);
   if (rawGrid[rawGrid.length - 1] < hiBound - 1e-12) rawGrid.push(hiBound);
   const hs = rawGrid.map((x) => hNum(x));
@@ -407,45 +707,58 @@ export function solveLevelSetDecimal(
         runStart + Math.floor(runLen * 0.75),
         runStart + runLen - 3,
       ];
+      const absVals: BigDValue[] = [];
       for (const si of sampleIdxs) {
         if (si >= 0 && si < rawGrid.length) {
           const hd = hDec(new BigD(rawGrid[si]));
           if (isBigDFiniteReasonable(hd)) {
+            const ad = hd.abs();
+            absVals.push(ad);
             const scaleD = BigD.max(1, targetDec.abs());
-            if (hd.abs().lt(scaleD.times(ZERO_RES_TOL))) bigDZeroMatches++;
+            if (hd.isZero() || ad.lt(scaleD.times('1e-55'))) bigDZeroMatches++;
           }
         }
       }
-      if (bigDZeroMatches >= 4) {
+      // Reject strictly monotonic decaying/growing tails (e.g. exp(x) at x ∈ [-40, -20])
+      let strictlyMonotonicTail = false;
+      if (absVals.length >= 4) {
+        const allInc = absVals.every((v, idx) => idx === 0 || v.gt(absVals[idx - 1]));
+        const allDec = absVals.every((v, idx) => idx === 0 || v.lt(absVals[idx - 1]));
+        const anyNonZero = absVals.some((v) => !v.isZero());
+        strictlyMonotonicTail = anyNonZero && (allInc || allDec);
+      }
+      if (!strictlyMonotonicTail && bigDZeroMatches >= 4) {
         return { roots: [], infinite: true };
       }
     }
   }
 
-  const found: Array<{ xDec: BigDValue; exact: boolean }> = [];
-  const pushRoot = (xCand: BigDValue, isExactFlag?: boolean) => {
+  const found: LevelSetRoot[] = [];
+  const pushRoot = (xCand: BigDValue, isExactFlag?: boolean, mult = 1, skipConfirm = false) => {
     const xn = xCand.toNumber();
     if (!Number.isFinite(xn)) return;
-    if (options?.nonNegativeOnly && xn < -1e-12) return;
+    if (nonNegativeOnly && xn < -1e-12) return;
     if (spans.length > 0 && !isInSpans(xn, spans)) return;
-    // Clamp tiny negative zero when nonNegativeOnly
-    const cleanX = options?.nonNegativeOnly && xCand.abs().lt('1e-25') ? new BigD(0) : xCand;
-    // Residual verification in 64-digit arithmetic
+    const cleanX = nonNegativeOnly && xCand.abs().lt('1e-25') ? new BigD(0) : xCand;
     const res = hDec(cleanX);
     if (!isBigDFiniteReasonable(res)) return;
     const scale = BigD.max(1, targetDec.abs());
     if (res.abs().gt(scale.times('1e-18'))) return;
 
-    let exact = Boolean(isExactFlag) || res.abs().lt(ZERO_RES_TOL);
+    let exact = Boolean(isExactFlag) || res.isZero() || res.abs().lt(ZERO_RES_TOL);
     let finalX = cleanX;
     const verified = verifyExactCleanX(cleanX, (c) => {
-      if (options?.nonNegativeOnly && c.lt(0)) return false;
+      if (nonNegativeOnly && c.lt(0)) return false;
       const rc = hDec(c);
-      return isBigDFiniteReasonable(rc) && rc.abs().lt(ZERO_RES_TOL);
+      return isBigDFiniteReasonable(rc) && (rc.isZero() || rc.abs().lt(ZERO_RES_TOL));
     });
     if (verified) {
       finalX = verified;
       exact = true;
+    }
+
+    if (!skipConfirm && !isConfirmedRootDecimal(finalX, hDec, targetDec)) {
+      return;
     }
 
     const dup = found.find((p) => {
@@ -457,13 +770,13 @@ export function solveLevelSetDecimal(
         dup.xDec = finalX;
         dup.exact = true;
       }
+      if (mult > (dup.multiplicity ?? 1)) dup.multiplicity = mult;
       return;
     }
-    found.push({ xDec: finalX, exact });
+    found.push({ xDec: finalX, exact, multiplicity: mult });
   };
 
-  // Explicit boundary checks (e.g. x = 0 for f(|x|), closed domain endpoints)
-  if (options?.nonNegativeOnly) {
+  if (nonNegativeOnly) {
     const h0 = hDec(new BigD(0));
     if (isBigDFiniteReasonable(h0) && h0.abs().lt('1e-15')) {
       pushRoot(new BigD(0));
@@ -481,9 +794,8 @@ export function solveLevelSetDecimal(
       if (isBigDFiniteReasonable(hv) && hv.abs().lt('1e-12')) pushRoot(xd);
     }
   }
-  // Check exact hintXs (critical points from the variation table!)
-  if (options?.hintXs) {
-    for (const hx of options.hintXs) {
+  if (hintXs) {
+    for (const hx of hintXs) {
       if (!Number.isFinite(hx) || hx < loBound - 1e-12 || hx > hiBound + 1e-12) continue;
       const xd = new BigD(hx);
       const hv = hDec(xd);
@@ -535,15 +847,18 @@ export function solveLevelSetDecimal(
       if (Number.isFinite(hm) && Math.abs(hm) <= Math.max(100, maxEnd * 5)) {
         const rD = bisectRootDecimal(hDec, rawGrid[i - 1], x);
         if (rD && isRootGenuineFloat(rD.toNumber(), hNum, targetNum)) {
-          pushRoot(rD);
+          pushRoot(rD, false, 1, true);
         }
       }
     }
 
     // Tangency / local extremum of h(x) touching 0 without sign change
+    // Require strict U-turn (non-monotonic) so vanishing tails like exp(x) are never scanned as tangencies
     if (i > 0 && i < rawGrid.length - 1 && Number.isFinite(hs[i - 1]) && Number.isFinite(hs[i + 1])) {
       const absH = Math.abs(h);
-      if (absH < 0.8 && absH <= Math.abs(hs[i - 1]) && absH <= Math.abs(hs[i + 1])) {
+      const aL = Math.abs(hs[i - 1]);
+      const aR = Math.abs(hs[i + 1]);
+      if (absH < 0.8 && absH <= aL && absH <= aR && (aL > absH || aR > absH) && !(aL === absH && aR === absH)) {
         const bestD = goldenSectionMinDecimal(
           (t) => {
             const v = hDec(t);
@@ -553,7 +868,7 @@ export function solveLevelSetDecimal(
           rawGrid[i + 1]
         );
         if (bestD) {
-          pushRoot(bestD.x);
+          pushRoot(bestD.x, false, 2);
         }
       }
     }
@@ -561,6 +876,224 @@ export function solveLevelSetDecimal(
 
   found.sort((a, b) => a.xDec.cmp(b.xDec));
   return { roots: found, infinite: false };
+}
+
+/**
+ * Exponentially searches outward for sign-change roots beyond ±40 (e.g. ln(x)=5 -> e^5≈148.413, x+1/x=1000 -> 999.999).
+ * STRICTLY requires a sign change — never accepts vanishing tails like exp(x) or x*exp(-x).
+ */
+function findRootsExponentialTail(
+  evalDec: (x: BigDValue) => BigDValue | null,
+  targetDec: BigDValue,
+  startX: number,
+  direction: 1 | -1,
+  maxAbs: number,
+  spans: DomainInterval[]
+): LevelSetRoot[] {
+  const roots: LevelSetRoot[] = [];
+  const hDec = (x: BigDValue): BigDValue | null => {
+    const xn = x.toNumber();
+    if (!Number.isFinite(xn)) return null;
+    if (spans.length > 0 && !isInSpans(xn, spans)) return null;
+    const v = evalDec(x);
+    if (!isBigDFiniteReasonable(v)) return null;
+    return v.minus(targetDec);
+  };
+
+  let prevX = Math.max(1e-6, Math.abs(startX)) * direction;
+  let prevH = hDec(new BigD(prevX));
+  let curAbs = Math.max(40, Math.abs(startX));
+  const limit = Math.min(1e12, maxAbs);
+
+  while (curAbs < limit) {
+    const nextAbs = curAbs * 2;
+    const nextX = nextAbs * direction;
+    const nextH = hDec(new BigD(nextX));
+    if (isBigDFiniteReasonable(prevH) && isBigDFiniteReasonable(nextH)) {
+      if ((prevH.gt(0) && nextH.lt(0)) || (prevH.lt(0) && nextH.gt(0))) {
+        const lo = Math.min(prevX, nextX);
+        const hi = Math.max(prevX, nextX);
+        const rD = bisectRootDecimal(hDec, lo, hi);
+        if (rD) {
+          const res = hDec(rD);
+          if (
+            isBigDFiniteReasonable(res) &&
+            res.abs().lt(BigD.max(1, targetDec.abs()).times('1e-18')) &&
+            isConfirmedRootDecimal(rD, hDec, targetDec)
+          ) {
+            roots.push({ xDec: rD, exact: res.isZero() || res.abs().lt(ZERO_RES_TOL), multiplicity: 1 });
+          }
+        }
+      }
+    }
+    prevX = nextX;
+    prevH = nextH;
+    curAbs = nextAbs;
+  }
+  return roots;
+}
+
+/**
+ * Solves fn(x) = target on a mathematical domain in 64-digit BigD precision,
+ * with NO hard ±40 clamp: uses periodic cycle replication for periodic functions,
+ * exact monotonic-interval bracket expansion beyond ±40, and detects tangencies & poles.
+ */
+export function solveLevelSetDecimal(
+  evalNum: (x: number) => number,
+  evalDec: (x: BigDValue) => BigDValue | null,
+  targetDec: BigDValue,
+  options?: {
+    xMin?: number;
+    xMax?: number;
+    hintXs?: number[];
+    domainSpans?: DomainInterval[];
+    nonNegativeOnly?: boolean;
+    periodicT?: number;
+    periodicText?: string;
+    loInclusive?: boolean;
+    hiInclusive?: boolean;
+  }
+): LevelSetResult {
+  const spans = options?.domainSpans ?? [];
+  const rawLo = options?.nonNegativeOnly ? Math.max(0, options?.xMin ?? 0) : options?.xMin ?? -Infinity;
+  const rawHi = options?.xMax ?? Infinity;
+  const loIncl = options?.loInclusive ?? true;
+  const hiIncl = options?.hiInclusive ?? true;
+  const isUnbounded = !Number.isFinite(rawLo) || !Number.isFinite(rawHi);
+
+  // Periodic trigonometric fast & exact handler
+  const T = options?.periodicT && Number.isFinite(options.periodicT) && options.periodicT > 1e-9 ? options.periodicT : 0;
+  if (T > 0) {
+    // Solve accurately on one fundamental period [0, T]
+    const base = solveOnBoundedGrid(
+      evalNum,
+      evalDec,
+      targetDec,
+      0,
+      T,
+      spans,
+      options?.hintXs?.filter((x) => x >= 0 && x <= T),
+      false
+    );
+    if (base.infinite) {
+      return { roots: [], infinite: true };
+    }
+    // Dedupe period boundary (e.g. keep 0, drop T if equal mod T)
+    const unitRoots: LevelSetRoot[] = [];
+    for (const r of base.roots) {
+      const x = r.xDec.toNumber();
+      if (Math.abs(x - T) < 1e-9 * Math.max(1, T)) continue;
+      if (!unitRoots.some((u) => Math.abs(u.xDec.toNumber() - x) < 1e-9 * Math.max(1, T))) {
+        unitRoots.push(r);
+      }
+    }
+
+    if (isUnbounded) {
+      const tLbl = options?.periodicText || `${Number(T.toFixed(6))}`;
+      const fam =
+        unitRoots.length > 0
+          ? unitRoots
+              .slice(0, 4)
+              .map((r) => `x = ${formatShort6(formatSigDigits25(r.xDec))} + k·${tLbl}`)
+              .join('; ') + ' (k ∈ ℤ)'
+          : undefined;
+      return {
+        roots: unitRoots,
+        infinite: unitRoots.length > 0,
+        periodicFamilyText: fam,
+      };
+    }
+
+    // Finite interval [rawLo, rawHi]: enumerate ALL periods covering [rawLo, rawHi]
+    const kMin = Math.floor(rawLo / T) - 1;
+    const kMax = Math.ceil(rawHi / T) + 1;
+    const totalCycles = Math.max(0, kMax - kMin + 1);
+    const MAX_ENUM_ROOTS = 5000;
+    if (totalCycles * Math.max(1, unitRoots.length) > MAX_ENUM_ROOTS) {
+      // Exact count without blowing memory
+      return {
+        roots: [],
+        infinite: true,
+        truncated: true,
+        periodicFamilyText: `${unitRoots.length} nghiệm mỗi chu kỳ T ≈ ${Number(T.toFixed(4))}`,
+      };
+    }
+
+    const tDec = new BigD(T);
+    const allRoots: LevelSetRoot[] = [];
+    for (let k = kMin; k <= kMax; k++) {
+      const shift = tDec.times(k);
+      for (const ur of unitRoots) {
+        const xCand = ur.xDec.plus(shift);
+        const xn = xCand.toNumber();
+        const okLo = loIncl ? xn >= rawLo - 1e-10 : xn > rawLo + 1e-10;
+        const okHi = hiIncl ? xn <= rawHi + 1e-10 : xn < rawHi - 1e-10;
+        if (!okLo || !okHi) continue;
+        if (spans.length > 0 && !isInSpans(xn, spans)) continue;
+        if (!allRoots.some((p) => Math.abs(p.xDec.toNumber() - xn) < 1e-9 * Math.max(1, Math.abs(xn)))) {
+          allRoots.push({ xDec: xCand, exact: ur.exact, multiplicity: ur.multiplicity });
+        }
+      }
+    }
+    allRoots.sort((a, b) => a.xDec.cmp(b.xDec));
+    return { roots: allRoots, infinite: false };
+  }
+
+  // Non-periodic case: bounded or unbounded
+  const loCore = Number.isFinite(rawLo) ? rawLo : options?.nonNegativeOnly ? 0 : MATH_LO;
+  const hiCore = Number.isFinite(rawHi) ? rawHi : MATH_HI;
+  const core = solveOnBoundedGrid(
+    evalNum,
+    evalDec,
+    targetDec,
+    loCore,
+    hiCore,
+    spans,
+    options?.hintXs,
+    options?.nonNegativeOnly
+  );
+  if (core.infinite) return { roots: [], infinite: true };
+
+  let combined: LevelSetRoot[] = core.roots.slice();
+
+  // If unbounded, expand exponentially beyond ±40 so far roots like e^5 ≈ 148.413 are found!
+  if (!Number.isFinite(rawHi)) {
+    const tailPos = findRootsExponentialTail(evalDec, targetDec, Math.max(40, loCore), 1, 1e12, spans);
+    combined = combined.concat(tailPos);
+  }
+  if (!Number.isFinite(rawLo) && !options?.nonNegativeOnly) {
+    const tailNeg = findRootsExponentialTail(evalDec, targetDec, Math.min(-40, hiCore), -1, 1e12, spans);
+    combined = combined.concat(tailNeg);
+  }
+
+  // Also check open/closed endpoints when bounded
+  if (Number.isFinite(rawLo) || Number.isFinite(rawHi)) {
+    combined = combined.filter((r) => {
+      const xn = r.xDec.toNumber();
+      if (Number.isFinite(rawLo) && !(loIncl ? xn >= rawLo - 1e-10 : xn > rawLo + 1e-10)) return false;
+      if (Number.isFinite(rawHi) && !(hiIncl ? xn <= rawHi + 1e-10 : xn < rawHi - 1e-10)) return false;
+      return true;
+    });
+  }
+
+  // Dedupe & sort
+  combined.sort((a, b) => a.xDec.cmp(b.xDec));
+  const dedup: LevelSetRoot[] = [];
+  for (const r of combined) {
+    const last = dedup[dedup.length - 1];
+    if (
+      !last ||
+      r.xDec
+        .minus(last.xDec)
+        .abs()
+        .gt(ROOT_DEDUP_TOL.times(BigD.max(1, r.xDec.abs(), last.xDec.abs())))
+    ) {
+      dedup.push(r);
+    } else if (r.exact && !last.exact) {
+      dedup[dedup.length - 1] = r;
+    }
+  }
+  return { roots: dedup, infinite: false };
 }
 
 export function dedupeXRoots(roots: ResolvedXRoot[]): ResolvedXRoot[] {
@@ -960,9 +1493,11 @@ export function formatRootCountSummary(
 export function buildDiscussionFromThresholds(
   thresholds: Array<number | BigDValue>,
   evalAtM: (m: number, mDec?: BigDValue) => { rootCount: number | 'Inf' | 'Unsupported'; note?: string },
-  locale: VTFsLocale
+  locale: VTFsLocale,
+  options?: { mergeSameCount?: boolean }
 ): AdvancedDiscussionRow[] {
   const isEn = locale === 'en';
+  const mergeSame = options?.mergeSameCount !== false;
   const hasBigD = thresholds.some((t) => t instanceof BigD);
   const thDec: BigDValue[] = hasBigD
     ? uniqSortedBigD(
@@ -976,10 +1511,17 @@ export function buildDiscussionFromThresholds(
     if (v === '-Inf') return '−∞';
     return hasBigD ? formatSigDigits25(v) : formatThreshold25(v.toNumber(), locale);
   };
-  const fmtPair = (l: BigDValue | '-Inf', r: BigDValue | '+Inf') => {
+  const fmtIv = (
+    l: BigDValue | '-Inf',
+    r: BigDValue | '+Inf',
+    lIncl: boolean,
+    rIncl: boolean
+  ) => {
     const ls = fmtVal(l);
     const rs = fmtVal(r);
-    return isEn ? `(${ls}, ${rs})` : `(${ls}; ${rs})`;
+    const lb = l === '-Inf' ? (isEn ? ']' : '(') : lIncl ? '[' : isEn ? ']' : '(';
+    const rb = r === '+Inf' ? (isEn ? '[' : ')') : rIncl ? ']' : isEn ? '[' : ')';
+    return `${lb}${ls}${isEn ? ', ' : '; '}${rs}${rb}`;
   };
 
   if (thDec.length === 0) {
@@ -987,10 +1529,12 @@ export function buildDiscussionFromThresholds(
     return [
       {
         id: 'd_all',
-        label: isEn ? 'm ∈ (−∞, +∞)' : 'm ∈ (−∞; +∞)',
+        label: isEn ? 'm ∈ ]−∞, +∞[' : 'm ∈ (−∞; +∞)',
         type: 'interval',
         minBound: '-Inf',
         maxBound: '+Inf',
+        leftInclusive: false,
+        rightInclusive: false,
         sampleM: 0,
         sampleMDec: '0',
         rootCount: ev.rootCount,
@@ -999,52 +1543,57 @@ export function buildDiscussionFromThresholds(
     ];
   }
 
-  const rows: AdvancedDiscussionRow[] = [];
+  interface RawSeg {
+    lo: BigDValue | '-Inf';
+    hi: BigDValue | '+Inf';
+    lIncl: boolean;
+    rIncl: boolean;
+    sampleD: BigDValue;
+    isPoint: boolean;
+    rootCount: number | 'Inf' | 'Unsupported';
+    note?: string;
+  }
+
+  const raw: RawSeg[] = [];
   const padLo = BigD.max(1, thDec[0].abs().times('0.25'));
   const loSampleD = thDec[0].minus(padLo);
   const loEv = evalAtM(loSampleD.toNumber(), loSampleD);
-  rows.push({
-    id: 'd_lo',
-    label: `m ∈ ${fmtPair('-Inf', thDec[0])}`,
-    type: 'interval',
-    minBound: '-Inf',
-    maxBound: thDec[0].toNumber(),
-    sampleM: loSampleD.toNumber(),
-    sampleMDec: loSampleD.toString(),
+  raw.push({
+    lo: '-Inf',
+    hi: thDec[0],
+    lIncl: false,
+    rIncl: false,
+    sampleD: loSampleD,
+    isPoint: false,
     rootCount: loEv.rootCount,
-    summaryText: loEv.note ?? formatRootCountSummary(loEv.rootCount, locale),
+    note: loEv.note,
   });
 
   for (let i = 0; i < thDec.length; i++) {
     const mvD = thDec[i];
-    const mv = mvD.toNumber();
-    const ptEv = evalAtM(mv, mvD);
-    const mDisp = fmtVal(mvD);
-    rows.push({
-      id: `d_pt_${i}`,
-      label: `m = ${mDisp}`,
-      type: 'point',
-      minBound: mv,
-      maxBound: mv,
-      sampleM: mv,
-      sampleMDec: mvD.toString(),
+    const ptEv = evalAtM(mvD.toNumber(), mvD);
+    raw.push({
+      lo: mvD,
+      hi: mvD,
+      lIncl: true,
+      rIncl: true,
+      sampleD: mvD,
+      isPoint: true,
       rootCount: ptEv.rootCount,
-      summaryText: ptEv.note ?? formatRootCountSummary(ptEv.rootCount, locale),
-      displayValue: mDisp,
+      note: ptEv.note,
     });
     if (i < thDec.length - 1) {
       const midD = mvD.plus(thDec[i + 1]).div(2);
       const midEv = evalAtM(midD.toNumber(), midD);
-      rows.push({
-        id: `d_iv_${i + 1}`,
-        label: `m ∈ ${fmtPair(mvD, thDec[i + 1])}`,
-        type: 'interval',
-        minBound: mv,
-        maxBound: thDec[i + 1].toNumber(),
-        sampleM: midD.toNumber(),
-        sampleMDec: midD.toString(),
+      raw.push({
+        lo: mvD,
+        hi: thDec[i + 1],
+        lIncl: false,
+        rIncl: false,
+        sampleD: midD,
+        isPoint: false,
         rootCount: midEv.rootCount,
-        summaryText: midEv.note ?? formatRootCountSummary(midEv.rootCount, locale),
+        note: midEv.note,
       });
     }
   }
@@ -1053,18 +1602,56 @@ export function buildDiscussionFromThresholds(
   const padHi = BigD.max(1, hiLastD.abs().times('0.25'));
   const hiSampleD = hiLastD.plus(padHi);
   const hiEv = evalAtM(hiSampleD.toNumber(), hiSampleD);
-  rows.push({
-    id: 'd_hi',
-    label: `m ∈ ${fmtPair(hiLastD, '+Inf')}`,
-    type: 'interval',
-    minBound: hiLastD.toNumber(),
-    maxBound: '+Inf',
-    sampleM: hiSampleD.toNumber(),
-    sampleMDec: hiSampleD.toString(),
+  raw.push({
+    lo: hiLastD,
+    hi: '+Inf',
+    lIncl: false,
+    rIncl: false,
+    sampleD: hiSampleD,
+    isPoint: false,
     rootCount: hiEv.rootCount,
-    summaryText: hiEv.note ?? formatRootCountSummary(hiEv.rootCount, locale),
+    note: hiEv.note,
   });
-  return rows;
+
+  // Merge adjacent segments that share the exact same rootCount & clean boundary
+  const merged: RawSeg[] = [];
+  for (const seg of raw) {
+    const prev = merged[merged.length - 1];
+    if (mergeSame && prev && prev.rootCount === seg.rootCount) {
+      prev.hi = seg.hi;
+      prev.rIncl = seg.rIncl;
+      prev.isPoint = false;
+      if (seg.isPoint === false) {
+        prev.sampleD = seg.sampleD;
+        prev.note = seg.note;
+      }
+    } else {
+      merged.push({ ...seg });
+    }
+  }
+
+  return merged.map((seg, idx) => {
+    const isPt = seg.isPoint;
+    const minB: NumOrInf = seg.lo === '-Inf' ? '-Inf' : seg.lo.toNumber();
+    const maxB: NumOrInf = seg.hi === '+Inf' ? '+Inf' : seg.hi.toNumber();
+    const displayVal = isPt && seg.lo !== '-Inf' ? fmtVal(seg.lo) : undefined;
+    return {
+      id: isPt ? `d_pt_${idx}` : `d_iv_${idx}`,
+      label: isPt
+        ? `m = ${displayVal}`
+        : `m ∈ ${fmtIv(seg.lo, seg.hi, seg.lIncl, seg.rIncl)}`,
+      type: isPt ? 'point' : 'interval',
+      minBound: minB,
+      maxBound: maxB,
+      leftInclusive: seg.lIncl,
+      rightInclusive: seg.rIncl,
+      sampleM: seg.sampleD.toNumber(),
+      sampleMDec: seg.sampleD.toString(),
+      rootCount: seg.rootCount,
+      summaryText: seg.note ?? formatRootCountSummary(seg.rootCount, locale),
+      displayValue: displayVal,
+    };
+  });
 }
 
 /**
@@ -1104,7 +1691,8 @@ export function solveAdvancedCaseAD(
 
   const fAst = model.ast;
   const fNumRaw = compileEngineAstFloat64(fAst);
-  const spans = model.effectiveDomainIntervals;
+  const spans = getNaturalDomainSpans(model);
+  const perInfo = getModelPeriodicInfo(model);
   const fNum = (x: number) => (spans.length > 0 && !isInSpans(x, spans) ? NaN : fNumRaw(x));
   const fDec = (x: BigDValue): BigDValue | null => {
     if (spans.length > 0 && !isInSpans(x.toNumber(), spans)) return null;
@@ -1125,6 +1713,8 @@ export function solveAdvancedCaseAD(
       domainSpans: spans,
       hintXs: critXs,
       nonNegativeOnly: nonNeg,
+      periodicT: perInfo.isPeriodic ? perInfo.period : undefined,
+      periodicText: perInfo.isPeriodic ? perInfo.periodText : undefined,
     });
 
   // Helper to solve u(x) = t for composite cases
@@ -1161,6 +1751,8 @@ export function solveAdvancedCaseAD(
         const res = solveF(mCurDec);
         const xs = wrapRoots(res.roots, fNum);
         const rc = res.infinite ? 'Inf' : xs.length;
+        const famSuffix =
+          res.infinite && res.periodicFamilyText ? ` · ${res.periodicFamilyText}` : '';
         return {
           supported: true,
           caseId,
@@ -1173,9 +1765,7 @@ export function solveAdvancedCaseAD(
           evalOriginal: fNum,
           evalTransformed: fNum,
           transformedLabel: 'f(x)',
-          explanation: isEn
-            ? `f(x) = ${formatNumCompact(mCurrent, locale)} ⇒ ${formatRootCountSummary(rc, locale)}`
-            : `f(x) = ${formatNumCompact(mCurrent, locale)} ⇒ ${formatRootCountSummary(rc, locale)}`,
+          explanation: `f(x) = ${formatNumCompact(mCurrent, locale)} ⇒ ${formatRootCountSummary(rc, locale)}${famSuffix}`,
         };
       }
 
@@ -2044,9 +2634,9 @@ export function solveAdvancedCaseAD(
     }
   }
 
-  // Fallback for unexpected empty BigD list when float critYs existed
+  // Keep all threshold values without silent truncation
   const finalThresholds: BigDValue[] =
-    thresholdsDec.length > 0 ? uniqSortedBigD(thresholdsDec, new BigD('1e-18')).slice(0, 18) : [];
+    thresholdsDec.length > 0 ? uniqSortedBigD(thresholdsDec, new BigD('1e-18')) : [];
   const discussion = buildDiscussionFromThresholds(
     finalThresholds,
     (mm, mmDec) => {

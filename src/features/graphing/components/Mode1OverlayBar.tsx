@@ -24,17 +24,17 @@ export function Mode1OverlayBar({
   };
 
   return (
-    <div className="space-y-2 rounded-md border border-slate-800 bg-slate-950/70 px-3 py-2.5 text-xs">
+    <div className="space-y-2 border-b border-zinc-200 bg-white px-4 py-2.5 text-xs text-zinc-800">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="font-medium text-cyan-300 shrink-0">
+          <span className="font-medium text-zinc-500 shrink-0">
             {isEn ? 'Synced Curve:' : 'Đồ thị đồng bộ:'}
           </span>
-          <span className="font-mono text-slate-100 truncate">
+          <span className="font-mono text-zinc-900 truncate">
             y = {frozenModel.formulaUnicode}
           </span>
-          <span aria-hidden="true" className="text-slate-600">·</span>
-          <span className="text-slate-400 whitespace-nowrap">
+          <span aria-hidden="true" className="text-zinc-300">·</span>
+          <span className="text-zinc-600 whitespace-nowrap font-mono tabular-nums">
             {isEn ? 'Domain' : 'Miền'}: {frozenModel.studyRangeLabel}
           </span>
         </div>
@@ -43,10 +43,10 @@ export function Mode1OverlayBar({
           <button
             type="button"
             onClick={() => toggle('showAsymptotes')}
-            className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
               overlays.showAsymptotes
-                ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                ? 'border-orange-300 bg-orange-50 text-orange-800'
+                : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
             }`}
           >
             {isEn ? `Asymptotes (${frozenModel.asymptotes.length})` : `Tiệm cận (${frozenModel.asymptotes.length})`}
@@ -55,35 +55,37 @@ export function Mode1OverlayBar({
           <button
             type="button"
             onClick={() => toggle('showMarkers')}
-            className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
               overlays.showMarkers
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                ? 'border-purple-300 bg-purple-50 text-purple-800'
+                : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
             }`}
           >
             {isEn ? `Key Points (${frozenModel.markers.length})` : `Điểm đặc biệt (${frozenModel.markers.length})`}
           </button>
 
-          <button
-            type="button"
-            onClick={() => toggle('showInflections')}
-            className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-              overlays.showInflections
-                ? 'border-purple-500/40 bg-purple-500/15 text-purple-200'
-                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
-            }`}
-            title={isEn ? 'Numerical inflection estimate (f\'\'=0)' : 'Điểm uốn nội suy số (f\'\'=0)'}
-          >
-            {isEn ? 'Inflections (num.)' : 'Điểm uốn (số)'}
-          </button>
+          {!frozenModel.hasTrig && (
+            <button
+              type="button"
+              onClick={() => toggle('showInflections')}
+              className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                overlays.showInflections
+                  ? 'border-violet-300 bg-violet-50 text-violet-800'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+              }`}
+              title={isEn ? 'Numerical inflection estimate (f\'\'=0)' : 'Điểm uốn nội suy số (f\'\'=0)'}
+            >
+              {isEn ? 'Inflections (num.)' : 'Điểm uốn (số)'}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => toggle('showLineM')}
-            className={`rounded border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`rounded-[6px] border px-2 py-0.5 text-[11px] font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
               overlays.showLineM
-                ? 'border-orange-500/50 bg-orange-500/15 text-orange-200'
-                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                ? 'border-sky-300 bg-sky-50 text-sky-800'
+                : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
             }`}
           >
             y = m
@@ -92,8 +94,8 @@ export function Mode1OverlayBar({
       </div>
 
       {overlays.showLineM && (
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-800/80 pt-2">
-          <label className="font-mono text-[11px] text-orange-300 whitespace-nowrap">
+        <div className="flex flex-wrap items-center gap-3 border-t border-zinc-200 pt-2">
+          <label className="font-mono text-[11.5px] text-orange-700 tabular-nums whitespace-nowrap">
             m = {overlays.mValue.toFixed(2).replace(/-/g, '−')}
           </label>
           <input
@@ -103,7 +105,7 @@ export function Mode1OverlayBar({
             step={mRange.step}
             value={Math.max(mRange.min, Math.min(mRange.max, overlays.mValue))}
             onChange={(e) => onChange({ ...overlays, mValue: Number(e.target.value) })}
-            className="h-1.5 flex-1 min-w-[160px] accent-orange-400 cursor-pointer"
+            className="h-1 flex-1 min-w-[160px] accent-orange-600 cursor-pointer"
           />
           <input
             type="number"
@@ -113,7 +115,7 @@ export function Mode1OverlayBar({
               const v = Number(e.target.value);
               if (Number.isFinite(v)) onChange({ ...overlays, mValue: v });
             }}
-            className="w-24 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-xs text-white focus:border-orange-400 focus:outline-none"
+            className="w-24 rounded-[6px] border border-zinc-300 bg-white px-2 py-1 font-mono text-xs tabular-nums text-zinc-900 focus:border-purple-500 focus:outline-none"
           />
         </div>
       )}

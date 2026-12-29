@@ -46,6 +46,45 @@ function getPointTypeLabels(locale: ResolvedLocale): Record<PointClassificationT
   };
 }
 
+function getConfidenceBadge(confidence: string, isEn: boolean): { label: string; className: string } {
+  if (confidence === 'EXACT') {
+    return {
+      label: isEn ? 'Exact algebraic' : 'Chính xác đại số',
+      className: 'border border-[#5BB98C]/30 bg-[#5BB98C]/[0.10] text-[#5BB98C]',
+    };
+  }
+  if (confidence === 'CERTIFIED') {
+    return {
+      label: isEn ? 'Certified' : 'Đã chứng nhận',
+      className: 'border border-[#5BB98C]/30 bg-[#5BB98C]/[0.10] text-[#5BB98C]',
+    };
+  }
+  return {
+    label: isEn ? 'Approximate' : 'Gần đúng',
+    className: 'border border-[#E0B46A]/30 bg-[#E0B46A]/[0.10] text-[#E0B46A]',
+  };
+}
+
+const SUBSCRIPT_MAP: Record<string, string> = {
+  '₀': '0',
+  '₁': '1',
+  '₂': '2',
+  '₃': '3',
+  '₄': '4',
+  '₅': '5',
+  '₆': '6',
+  '₇': '7',
+  '₈': '8',
+  '₉': '9',
+};
+
+function aliasToLatex(sym: string): string {
+  const m = sym.match(/^([a-zA-Z]+)([₀-₉]+)$/);
+  if (!m) return sym;
+  const digits = m[2].replace(/[₀-₉]/g, (ch) => SUBSCRIPT_MAP[ch] ?? ch);
+  return `${m[1]}_{${digits}}`;
+}
+
 export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspectorProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>('f_prime');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -77,10 +116,10 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
           : '∅';
 
   return (
-    <div className="space-y-4">
-      {/* Side-by-side Tabs: f'(x) = 0 vs f(x) = 0 */}
+    <div className="space-y-5">
+      {/* section-switch */}
       <div
-        className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/80 p-1.5"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-1 rounded-[10px] border border-white/[0.08] bg-[#15181D] p-1"
         role="tablist"
         aria-label={isEn ? 'Derivative and function zero tabs' : 'Chuyển tab nghiệm đạo hàm f′(x)=0 và nghiệm hàm f(x)=0'}
       >
@@ -89,14 +128,20 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
           role="tab"
           aria-selected={activeTab === 'f_prime'}
           onClick={() => setActiveTab('f_prime')}
-          className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+          className={`flex min-h-[38px] items-center justify-center gap-2 rounded-[6px] px-3.5 py-1.5 text-[13.5px] font-medium transition-colors whitespace-nowrap ${
             activeTab === 'f_prime'
-              ? 'bg-cyan-600/25 text-cyan-200 border border-cyan-500/40'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
+              ? 'bg-[#232831] text-[#F2F4F7]'
+              : 'text-[#9BA3B0] hover:text-[#F2F4F7]'
           }`}
         >
-          <span>{isEn ? 'Roots f′(x) = 0 & Special Points' : 'Nghiệm f′(x) = 0 & Điểm đặc biệt'}</span>
-          <span className="font-mono text-[11px] opacity-80">({finitePoints.length})</span>
+          <span>{isEn ? 'Roots f′(x) = 0 & Special Points' : 'Cực trị, Tiệm cận & f′(x) = 0'}</span>
+          <span
+            className={`font-mono text-[12px] tabular-nums ${
+              activeTab === 'f_prime' ? 'text-[#62C3CF]' : 'text-[#788292]'
+            }`}
+          >
+            {finitePoints.length}
+          </span>
         </button>
 
         <button
@@ -104,55 +149,61 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
           role="tab"
           aria-selected={activeTab === 'f_zero'}
           onClick={() => setActiveTab('f_zero')}
-          className={`flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+          className={`flex min-h-[38px] items-center justify-center gap-2 rounded-[6px] px-3.5 py-1.5 text-[13.5px] font-medium transition-colors whitespace-nowrap ${
             activeTab === 'f_zero'
-              ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-500/40'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
+              ? 'bg-[#232831] text-[#F2F4F7]'
+              : 'text-[#9BA3B0] hover:text-[#F2F4F7]'
           }`}
         >
-          <span>{isEn ? 'Roots & Solution Set f(x) = 0' : 'Nghiệm & Miền nghiệm f(x) = 0'}</span>
-          <span className="font-mono text-[11px] opacity-80">({zeroBadgeText})</span>
+          <span>{isEn ? 'Roots & Solution Set f(x) = 0' : 'Nghiệm f(x) = 0'}</span>
+          <span
+            className={`font-mono text-[12px] tabular-nums ${
+              activeTab === 'f_zero' ? 'text-[#62C3CF]' : 'text-[#788292]'
+            }`}
+          >
+            {zeroBadgeText}
+          </span>
         </button>
       </div>
 
       {/* TAB 1: f'(x) = 0, Trig Derivative Parametric Families, Asymptotes & Special Points */}
       {activeTab === 'f_prime' && (
-        <div className="space-y-6" role="tabpanel">
+        <div className="space-y-5" role="tabpanel">
           {model.parametricFamilies.length > 0 && (
-            <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-              <div className="space-y-1">
-                <h3 className="font-display text-sm font-semibold text-slate-100">
+            <section className="space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+                <h2 className="text-[13.5px] font-semibold text-[#9BA3B0]">
                   {isEn
-                    ? 'Parametric Solution Families of Derivative f′(x) = 0 (Trigonometric, k ∈ ℤ)'
-                    : 'Tập họ nghiệm tham số của đạo hàm f′(x) = 0 (Hàm lượng giác, k ∈ ℤ)'}
-                </h3>
-                <p className="text-xs text-slate-400">
-                  {isEn
-                    ? 'General integer-parameter solution sets of the trigonometric derivative equation f′(x) = 0.'
-                    : 'Đây là tập hợp các hệ nghiệm tổng quát của phương trình đạo hàm f′(x) = 0 theo tham số k ∈ ℤ.'}
-                </p>
+                    ? 'Parametric Solution Families of Derivative f′(x) = 0 (k ∈ ℤ)'
+                    : 'Tập họ nghiệm tham số của đạo hàm f′(x) = 0 (k ∈ ℤ)'}
+                </h2>
+                <span className="text-[12px] text-[#788292]">
+                  {isEn ? 'General solution sets (k ∈ ℤ)' : 'Hệ nghiệm tổng quát theo k ∈ ℤ'}
+                </span>
               </div>
-              <div className="mt-3 space-y-2.5">
+              <div className="rounded-[14px] border border-white/[0.08] bg-[#15181D] divide-y divide-white/[0.08] overflow-hidden">
                 {model.parametricFamilies.map((fam, idx) => (
                   <div
                     key={idx}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded border border-slate-800 bg-slate-950/70 px-3.5 py-2.5"
+                    className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-3.5"
                   >
-                    <div className="space-y-1">
-                      <div className="text-sm text-cyan-200">
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-[15px] text-[#62C3CF] overflow-x-auto math-scroll">
                         <MathTex tex={fam.latex} />
                       </div>
-                      <div className="text-xs font-mono text-slate-400">
+                      <div className="text-[11.5px] font-mono text-[#788292]">
                         {fam.unicode} · {fam.description}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => copyText(`fam_fp_${idx}`, fam.raw)}
-                      className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-300 hover:border-cyan-500/50 hover:text-white whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
                     >
-                      {copiedId === `fam_fp_${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                      {copiedId === `fam_fp_${idx}` ? (isEn ? 'Copied' : 'Đã chép') : 'Raw'}
+                      {copiedId === `fam_fp_${idx}` ? (
+                        <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                      ) : null}
+                      {copiedId === `fam_fp_${idx}` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
                     </button>
                   </div>
                 ))}
@@ -161,29 +212,36 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
           )}
 
           {model.asymptotes.length > 0 && (
-            <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-              <h3 className="font-display text-sm font-semibold text-slate-100">
-                {isEn ? 'Graph Asymptotes' : 'Các đường tiệm cận đồ thị'}
-              </h3>
-              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+            <section className="space-y-2">
+              <h2 className="px-0.5 text-[13.5px] font-semibold text-[#9BA3B0]">
+                {isEn ? 'Asymptotes' : 'Tiệm cận'}
+              </h2>
+              <div className="rounded-[14px] border border-white/[0.08] bg-[#15181D] grid grid-cols-1 md:grid-cols-2 overflow-hidden">
                 {model.asymptotes.map((asym, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between gap-3 rounded border border-slate-800 bg-slate-950/70 px-3.5 py-2.5"
+                    className={`flex items-center justify-between gap-4 px-[18px] py-4 ${
+                      idx > 0 ? 'border-t border-white/[0.08]' : ''
+                    } ${idx % 2 === 1 ? 'md:border-l md:border-white/[0.08]' : ''} ${
+                      idx === 1 ? 'md:border-t-0' : ''
+                    }`}
                   >
-                    <div className="space-y-0.5">
-                      <div className="text-xs text-slate-400">{asym.description}</div>
-                      <div className="text-sm text-slate-100">
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <span className="text-[12px] text-[#788292]">{asym.description}</span>
+                      <div className="text-[17px] text-[#F2F4F7] overflow-x-auto math-scroll">
                         <MathTex tex={asym.equationLatex} />
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => copyText(`asym_${idx}`, asym.equationRaw)}
-                      className="rounded border border-slate-700 p-1.5 text-slate-400 hover:text-white"
+                      className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
                       aria-label={isEn ? 'Copy asymptote equation' : 'Sao chép phương trình tiệm cận'}
                     >
-                      {copiedId === `asym_${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedId === `asym_${idx}` ? (
+                        <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                      ) : null}
+                      {copiedId === `asym_${idx}` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
                     </button>
                   </div>
                 ))}
@@ -192,21 +250,21 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
           )}
 
           {finitePoints.length > 0 && (
-            <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-display text-sm font-semibold text-slate-100">
+            <section className="space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+                <h2 className="text-[13.5px] font-semibold text-[#9BA3B0]">
                   {isEn
-                    ? `Special Points & Analytical Legend (${model.precision} significant digits)`
-                    : `Chú giải điểm đặc biệt & giá trị phân tích (${model.precision} chữ số có nghĩa)`}
-                </h3>
-                <span className="text-xs text-slate-400">
+                    ? `Special Points (${model.precision} significant digits)`
+                    : `Điểm đặc biệt (${model.precision} chữ số có nghĩa)`}
+                </h2>
+                <span className="text-[12px] text-[#788292]">
                   {isEn
-                    ? 'Click to copy full numeric precision or exact expression'
-                    : 'Nhấp để sao chép giá trị số đầy đủ hoặc dạng chính xác'}
+                    ? 'Full precision or exact form'
+                    : 'Bấm Sao chép để lấy đầy đủ chữ số hoặc dạng chính xác'}
                 </span>
               </div>
 
-              <div className="mt-3 grid gap-3 lg:grid-cols-2">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {finitePoints.map((pt) => {
                   const typeLabels = pt.pointTypes
                     .filter(
@@ -218,181 +276,261 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
                     )
                     .map((t) => pointTypeLabels[t]);
 
-                  const displayHeaderX = pt.alias
-                    ? `${pt.alias} ≈ ${pt.xDecimal.slice(0, 14)}…`
+                  const xSymbol = pt.alias ?? 'x';
+                  const isXExactSameAsDec =
+                    !!pt.xExact &&
+                    (pt.xExact.unicode.trim() === pt.xDecimal.trim() ||
+                      pt.xExact.raw.trim() === pt.xDecimal.trim());
+                  const xRelOp = pt.xConfidence === 'EXACT' && !pt.xExact ? '=' : pt.xConfidence === 'EXACT' && isXExactSameAsDec ? '=' : '≈';
+
+                  const headOp = pt.alias
+                    ? pt.xConfidence === 'EXACT' && isXExactSameAsDec
+                      ? '='
+                      : '≈'
+                    : pt.xExact
+                      ? '='
+                      : pt.xConfidence === 'EXACT'
+                        ? '='
+                        : '≈';
+                  const headValue = pt.alias
+                    ? isXExactSameAsDec
+                      ? pt.xExact!.unicode
+                      : `${pt.xDecimal.slice(0, 12)}${pt.xDecimal.length > 12 ? '…' : ''}`
                     : pt.xExact
                       ? pt.xExact.unicode
-                      : pt.xDecimal.slice(0, 18);
+                      : `${pt.xDecimal.slice(0, 14)}${pt.xDecimal.length > 14 ? '…' : ''}`;
+
+                  const xRefUnicode = pt.xExact
+                    ? pt.xExact.unicode
+                    : pt.xDecimal.length > 10
+                      ? `${pt.xDecimal.slice(0, 10)}…`
+                      : pt.xDecimal;
+                  const xRefLatex = pt.xExact ? pt.xExact.latex : pt.xDecimal.slice(0, 10);
+
+                  const yLabel = pt.yAlias ?? 'f(x)';
+                  const isYExactSameAsDec =
+                    !!pt.fValue?.exact &&
+                    (pt.fValue.exact.unicode.trim() === pt.fValue.decimalStr.trim() ||
+                      pt.fValue.exact.raw.trim() === pt.fValue.decimalStr.trim());
+                  const yRelOp =
+                    pt.fValue?.confidence === 'EXACT' && (!pt.fValue.exact || isYExactSameAsDec)
+                      ? '='
+                      : '≈';
+
+                  const badge = getConfidenceBadge(pt.xConfidence, isEn);
+                  const roleText =
+                    typeLabels.length > 0
+                      ? typeLabels.join(' · ')
+                      : isEn
+                        ? 'Partition point'
+                        : 'Điểm phân chia';
 
                   return (
-                    <div
+                    <article
                       key={pt.id}
-                      className="min-w-0 rounded border border-slate-800 bg-slate-950/80 p-3.5 space-y-2.5"
+                      className="min-w-0 rounded-[14px] border border-white/[0.08] bg-[#15181D] flex flex-col overflow-hidden"
                     >
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          {pt.alias && (
-                            <span className="font-mono text-sm font-semibold text-amber-400">
-                              {pt.alias}
-                            </span>
-                          )}
-                          <span className="font-mono text-sm font-semibold text-slate-100">
-                            x = {displayHeaderX}
+                      {/* point-head */}
+                      <div className="px-[18px] py-4 flex flex-wrap items-center justify-between gap-3">
+                        <div className="font-mono text-[14.5px] font-semibold text-[#F2F4F7] tabular-nums min-w-0">
+                          <span className={pt.alias ? 'text-[#E0B46A]' : 'text-[#F2F4F7]'}>
+                            {xSymbol}
+                          </span>{' '}
+                          {headOp} {headValue}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span className="text-[12.5px] text-[#9BA3B0]">{roleText}</span>
+                          <span
+                            className={`rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap ${badge.className}`}
+                          >
+                            {badge.label}
                           </span>
                         </div>
-                        <span className="text-xs text-slate-400">
-                          {pt.xConfidence === 'EXACT'
-                            ? isEn
-                              ? '● Exact algebraic'
-                              : '● Chính xác đại số'
-                            : pt.xConfidence === 'CERTIFIED'
-                              ? isEn
-                                ? '● Certified numerical'
-                                : '● Đã chứng nhận'
-                              : isEn
-                                ? '▲ Approximate'
-                                : '▲ Gần đúng'}
-                        </span>
                       </div>
 
-                      <div className="text-xs text-slate-400">
-                        {typeLabels.length > 0
-                          ? typeLabels.join(' · ')
-                          : isEn
-                            ? 'Partition point'
-                            : 'Điểm phân chia'}
-                        <span aria-hidden="true"> · </span>
-                        <span>{pt.methodUsed}</span>
-                      </div>
-
+                      {/* Exact x row if available */}
                       {pt.xExact && (
-                        <div className="flex items-center justify-between gap-2 rounded bg-slate-900/90 px-2.5 py-1.5">
-                          <div className="min-w-0 text-sm text-cyan-200 overflow-x-auto overflow-y-hidden py-1 math-scroll">
-                            <MathTex tex={`x = ${pt.xExact.latex}`} />
+                        <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <span className="text-[12px] text-[#788292]">
+                              {isEn ? `Exact x-coordinate ${xSymbol}` : `Hoành độ chính xác ${xSymbol}`}
+                            </span>
+                            <div className="overflow-x-auto overflow-y-hidden math-scroll text-[14px] text-[#62C3CF]">
+                              <MathTex tex={`${aliasToLatex(xSymbol)} = ${pt.xExact.latex}`} />
+                            </div>
                           </div>
                           <button
                             type="button"
                             onClick={() => copyText(`${pt.id}_xex`, pt.xExact!.raw)}
-                            className="inline-flex items-center gap-1 text-xs font-mono text-slate-400 hover:text-white shrink-0"
+                            className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                            aria-label={isEn ? 'Copy exact x' : 'Sao chép x chính xác'}
+                            title={pt.xExact.raw}
                           >
-                            {copiedId === `${pt.id}_xex` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                            {pt.xExact.raw}
+                            {copiedId === `${pt.id}_xex` ? (
+                              <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                            ) : null}
+                            {copiedId === `${pt.id}_xex` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
                           </button>
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => copyText(`${pt.id}_xdec`, pt.xDecimal)}
-                        className="w-full text-left rounded border border-slate-800/90 bg-slate-900/60 px-2.5 py-1.5 transition-colors hover:border-cyan-500/40"
-                        title={isEn ? 'Click to copy full x-coordinate' : 'Nhấp để sao chép tọa độ x đầy đủ'}
-                      >
-                        <div className="flex items-center justify-between text-[11px] text-slate-400">
-                          <span>
-                            {isEn
-                              ? `x-coordinate (${model.precision} digits)`
-                              : `Tọa độ x (${model.precision} chữ số)`}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-cyan-300">
-                            {copiedId === `${pt.id}_xdec` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                            {copiedId === `${pt.id}_xdec`
-                              ? isEn
-                                ? 'Copied'
-                                : 'Đã chép'
-                              : isEn
-                                ? 'Copy'
-                                : 'Sao chép'}
-                          </span>
+                      {/* Numeric x value row (omitted only when identical to exact x row above) */}
+                      {!isXExactSameAsDec && (
+                        <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                          <div className="flex flex-col gap-0.5 min-w-0">
+                            <span className="text-[12px] text-[#788292]">
+                              {isEn ? `x-coordinate (${xSymbol} ${xRelOp})` : `Hoành độ ${xSymbol}`}
+                            </span>
+                            <span className="break-all font-mono text-[13.5px] text-[#F2F4F7] tabular-nums">
+                              {xSymbol} {xRelOp} {pt.xDecimal}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText(`${pt.id}_xdec`, pt.xDecimal)}
+                            className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                            aria-label={isEn ? 'Copy x-coordinate' : 'Sao chép tọa độ x'}
+                            title={isEn ? 'Copy x' : 'Sao chép x'}
+                          >
+                            {copiedId === `${pt.id}_xdec` ? (
+                              <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                            ) : null}
+                            {copiedId === `${pt.id}_xdec` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
+                          </button>
                         </div>
-                        <div className="mt-0.5 break-all font-mono text-xs text-slate-200 tabular-nums">
-                          {pt.xDecimal}
-                        </div>
-                      </button>
+                      )}
 
+                      {/* Numeric / exact y = f(x) value row OR one-sided limits */}
                       {pt.inDomain && pt.fValue ? (
-                        <div className="space-y-1.5">
+                        <>
                           {pt.fValue.exact && (
-                            <div className="flex items-center justify-between gap-2 rounded bg-slate-900/90 px-2.5 py-1.5">
-                              <div className="text-sm text-emerald-200 overflow-x-auto">
-                                <MathTex tex={`f(x) = ${pt.fValue.exact.latex}`} />
+                            <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <span className="text-[12px] text-[#788292]">
+                                  {isEn
+                                    ? `Exact value ${yLabel} = f(${xSymbol})`
+                                    : `Tung độ chính xác ${yLabel} = f(${xSymbol})`}
+                                </span>
+                                <div className="overflow-x-auto overflow-y-hidden math-scroll text-[14px] text-[#F2F4F7]">
+                                  <MathTex tex={`${aliasToLatex(yLabel)} = ${pt.fValue.exact.latex}`} />
+                                </div>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => copyText(`${pt.id}_yex`, pt.fValue!.exact!.raw)}
-                                className="inline-flex items-center gap-1 text-xs font-mono text-slate-400 hover:text-white shrink-0"
+                                className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                                aria-label={isEn ? 'Copy exact f(x)' : 'Sao chép f(x) chính xác'}
+                                title={pt.fValue.exact.raw}
                               >
-                                {copiedId === `${pt.id}_yex` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                                {pt.fValue.exact.raw}
+                                {copiedId === `${pt.id}_yex` ? (
+                                  <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                                ) : null}
+                                {copiedId === `${pt.id}_yex` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
                               </button>
                             </div>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => copyText(`${pt.id}_ydec`, pt.fValue!.decimalStr)}
-                            className="w-full text-left rounded border border-slate-800/90 bg-slate-900/60 px-2.5 py-1.5 transition-colors hover:border-emerald-500/40"
-                            title={isEn ? 'Click to copy full f(x) value' : 'Nhấp để sao chép giá trị f(x) đầy đủ'}
-                          >
-                            <div className="flex items-center justify-between text-[11px] text-slate-400">
-                              <span>
-                                {pt.yAlias
-                                  ? `${pt.yAlias} = f(x)`
-                                  : isEn
-                                    ? 'Value f(x)'
-                                    : 'Giá trị f(x)'}{' '}
-                                ({model.precision} {isEn ? 'digits' : 'chữ số'})
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-emerald-300">
-                                {copiedId === `${pt.id}_ydec` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                                {copiedId === `${pt.id}_ydec`
-                                  ? isEn
-                                    ? 'Copied'
-                                    : 'Đã chép'
-                                  : isEn
-                                    ? 'Copy'
-                                    : 'Sao chép'}
-                              </span>
+                          {!isYExactSameAsDec && (
+                            <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <span className="text-[12px] text-[#788292]">
+                                  {isEn ? `y-coordinate ${yLabel} = f(${xSymbol})` : `Tung độ ${yLabel} = f(${xSymbol})`}
+                                </span>
+                                <span className="break-all font-mono text-[13.5px] text-[#F2F4F7] tabular-nums">
+                                  {yLabel} {yRelOp} {pt.fValue.decimalStr}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copyText(`${pt.id}_ydec`, pt.fValue!.decimalStr)}
+                                className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                                aria-label={isEn ? 'Copy f(x) value' : 'Sao chép giá trị f(x)'}
+                                title={isEn ? 'Copy f(x)' : 'Sao chép f(x)'}
+                              >
+                                {copiedId === `${pt.id}_ydec` ? (
+                                  <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                                ) : null}
+                                {copiedId === `${pt.id}_ydec` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
+                              </button>
                             </div>
-                            <div className="mt-0.5 break-all font-mono text-xs text-slate-200 tabular-nums">
-                              {pt.fValue.decimalStr}
-                            </div>
-                          </button>
-                        </div>
+                          )}
+                        </>
                       ) : (
-                        <div className="rounded border border-slate-800/80 bg-slate-900/50 px-2.5 py-2 text-xs text-slate-300 font-mono">
-                          <span>{isEn ? 'Undefined at x' : 'Không xác định tại x'}</span>
+                        <>
+                          {!pt.leftLimit && !pt.rightLimit && (
+                            <div className="border-t border-white/[0.08] px-[18px] py-3 text-[12.5px] font-mono text-[#9BA3B0]">
+                              {isEn
+                                ? `f(${xRefUnicode}) undefined`
+                                : `f(${xRefUnicode}) không xác định`}
+                            </div>
+                          )}
                           {pt.leftLimit && (
-                            <span>
-                              {' '}
-                              · {isEn ? 'left lim' : 'lim trái'}: {pt.leftLimit.displayUnicode}
-                            </span>
+                            <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <span className="text-[12px] text-[#788292]">
+                                  {isEn ? 'Left-hand limit' : 'Giới hạn trái'}
+                                </span>
+                                <div className="overflow-x-auto math-scroll text-[13.5px] text-[#F2F4F7]">
+                                  <MathTex tex={`\\lim_{x \\to ${xRefLatex}^{-}} f(x) = ${pt.leftLimit.displayLatex}`} />
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(`${pt.id}_limL`, `lim(x -> ${xRefUnicode}-) f(x) = ${pt.leftLimit!.displayUnicode}`)
+                                }
+                                className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                              >
+                                {copiedId === `${pt.id}_limL` ? (
+                                  <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                                ) : null}
+                                {copiedId === `${pt.id}_limL` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
+                              </button>
+                            </div>
                           )}
                           {pt.rightLimit && (
-                            <span>
-                              {' '}
-                              · {isEn ? 'right lim' : 'lim phải'}: {pt.rightLimit.displayUnicode}
-                            </span>
+                            <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <span className="text-[12px] text-[#788292]">
+                                  {isEn ? 'Right-hand limit' : 'Giới hạn phải'}
+                                </span>
+                                <div className="overflow-x-auto math-scroll text-[13.5px] text-[#F2F4F7]">
+                                  <MathTex tex={`\\lim_{x \\to ${xRefLatex}^{+}} f(x) = ${pt.rightLimit.displayLatex}`} />
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(`${pt.id}_limR`, `lim(x -> ${xRefUnicode}+) f(x) = ${pt.rightLimit!.displayUnicode}`)
+                                }
+                                className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                              >
+                                {copiedId === `${pt.id}_limR` ? (
+                                  <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                                ) : null}
+                                {copiedId === `${pt.id}_limR` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
+                              </button>
+                            </div>
                           )}
-                        </div>
+                        </>
                       )}
 
-                      {(pt.xErrorBound || pt.xIsolation) && (
-                        <div className="text-[11px] font-mono text-slate-500">
-                          {pt.xErrorBound && (
-                            <span>
-                              {isEn ? 'Error bound' : 'Sai số'}: {pt.xErrorBound}
-                            </span>
-                          )}
-                          {pt.xIsolation && (
-                            <span>
-                              {' '}
-                              · {isEn ? 'Isolation interval' : 'Khoảng cô lập'}: [{pt.xIsolation[0]}
-                              {isEn ? ', ' : '; '}
-                              {pt.xIsolation[1]}]
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                      {/* Subtle metadata footer row (no orphan dots) */}
+                      <div className="border-t border-white/[0.08] px-[18px] py-2.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono text-[#788292] tabular-nums bg-[#0E1013]/35 mt-auto">
+                        <span>{pt.methodUsed}</span>
+                        {pt.xErrorBound && (
+                          <span>
+                            {isEn ? 'Error' : 'Sai số'}: {pt.xErrorBound}
+                          </span>
+                        )}
+                        {pt.xIsolation && (
+                          <span>
+                            {isEn ? 'Isolation' : 'Khoảng cô lập'}: [{pt.xIsolation[0]}
+                            {isEn ? ', ' : '; '}
+                            {pt.xIsolation[1]}]
+                          </span>
+                        )}
+                      </div>
+                    </article>
                   );
                 })}
               </div>
@@ -403,84 +541,85 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
 
       {/* TAB 2: Roots & Solution Set of f(x) = 0 across ALL function types */}
       {activeTab === 'f_zero' && (
-        <div className="space-y-6" role="tabpanel">
+        <div className="space-y-5" role="tabpanel">
           {!zeroSol ? (
-            <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-300">
+            <section className="rounded-[14px] border border-white/[0.08] bg-[#15181D] p-5 text-[13px] text-[#9BA3B0]">
               {model.renderBlockReason?.[locale] ?? model.statusSummary}
             </section>
           ) : (
             <>
               {/* Solution Set Summary */}
-              <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-sm font-semibold text-slate-100">
-                      {isEn
-                        ? `Solution Set of Equation f(x) = 0 on ${model.effectiveRangeLabel}`
-                        : `Miền nghiệm phương trình f(x) = 0 trên ${model.effectiveRangeLabel}`}
-                    </h3>
-                    <p className="mt-0.5 text-xs text-slate-400">
-                      {isEn
-                        ? 'Filtered strictly against the natural domain, excluded poles/holes, and study range brackets.'
-                        : 'Đã lọc chặt chẽ theo miền xác định, loại bỏ các điểm cực/gián đoạn và đối chiếu dấu ngoặc hai đầu miền xét.'}
-                    </p>
+              <section className="space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+                  <h2 className="text-[13.5px] font-semibold text-[#9BA3B0]">
+                    {isEn
+                      ? `Solution Set of Equation f(x) = 0 on ${model.effectiveRangeLabel}`
+                      : `Miền nghiệm phương trình f(x) = 0 trên ${model.effectiveRangeLabel}`}
+                  </h2>
+                  <span className="text-[12px] text-[#788292]">
+                    {isEn
+                      ? 'Filtered by natural domain & study range brackets'
+                      : 'Đã lọc theo miền xác định & dấu ngoặc miền xét'}
+                  </span>
+                </div>
+                <div className="rounded-[14px] border border-white/[0.08] bg-[#15181D] px-[18px] py-4 flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-[16px] text-[#62C3CF] overflow-x-auto math-scroll">
+                      <MathTex tex={zeroSol.summaryLatex} />
+                    </div>
+                    <div className="text-[12px] font-mono text-[#9BA3B0] break-all">
+                      {zeroSol.summaryUnicode}
+                    </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => copyText('fzero_summary', zeroSol.summaryUnicode)}
-                    className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-300 hover:border-emerald-500/50 hover:text-white whitespace-nowrap"
+                    className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2.5 py-1.5 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
                   >
-                    {copiedId === 'fzero_summary' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedId === 'fzero_summary' ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy S' : 'Chép tập S'}
+                    {copiedId === 'fzero_summary' ? (
+                      <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                    ) : null}
+                    {copiedId === 'fzero_summary' ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy S' : 'Sao chép S'}
                   </button>
-                </div>
-
-                <div className="rounded border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 space-y-1">
-                  <div className="text-sm text-emerald-200 overflow-x-auto">
-                    <MathTex tex={zeroSol.summaryLatex} />
-                  </div>
-                  <div className="text-xs font-mono text-slate-400 break-all">
-                    {zeroSol.summaryUnicode}
-                  </div>
                 </div>
               </section>
 
-              {/* Parametric Families for f(x) = 0 (Trigonometric) */}
+              {/* Parametric Families for f(x) = 0 */}
               {zeroSol.parametricFamilies.length > 0 && (
-                <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-                  <div className="space-y-1">
-                    <h3 className="font-display text-sm font-semibold text-slate-100">
+                <section className="space-y-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+                    <h2 className="text-[13.5px] font-semibold text-[#9BA3B0]">
                       {isEn
-                        ? 'Parametric Solution Families of Equation f(x) = 0 (Trigonometric, k ∈ ℤ)'
-                        : 'Tập họ nghiệm tham số của phương trình f(x) = 0 (Hàm lượng giác, k ∈ ℤ)'}
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      {isEn
-                        ? 'General integer-parameter solution families of the equation f(x) = 0 over ℝ.'
-                        : 'Tập hợp các họ nghiệm tổng quát của phương trình f(x) = 0 trên ℝ theo tham số nguyên k.'}
-                    </p>
+                        ? 'Parametric Solution Families of f(x) = 0 (k ∈ ℤ)'
+                        : 'Tập họ nghiệm tham số của f(x) = 0 (k ∈ ℤ)'}
+                    </h2>
+                    <span className="text-[12px] text-[#788292]">
+                      {isEn ? 'General families over ℝ' : 'Hệ nghiệm tổng quát trên ℝ'}
+                    </span>
                   </div>
-                  <div className="mt-3 space-y-2.5">
+                  <div className="rounded-[14px] border border-white/[0.08] bg-[#15181D] divide-y divide-white/[0.08] overflow-hidden">
                     {zeroSol.parametricFamilies.map((fam, idx) => (
                       <div
                         key={idx}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded border border-slate-800 bg-slate-950/70 px-3.5 py-2.5"
+                        className="flex flex-wrap items-center justify-between gap-3 px-[18px] py-3.5"
                       >
-                        <div className="space-y-1">
-                          <div className="text-sm text-emerald-200">
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-[15px] text-[#62C3CF] overflow-x-auto math-scroll">
                             <MathTex tex={fam.latex} />
                           </div>
-                          <div className="text-xs font-mono text-slate-400">
+                          <div className="text-[11.5px] font-mono text-[#788292]">
                             {fam.unicode} · {fam.description}
                           </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => copyText(`fam_fz_${idx}`, fam.raw)}
-                          className="inline-flex items-center gap-1.5 rounded border border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-300 hover:border-emerald-500/50 hover:text-white whitespace-nowrap"
+                          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
                         >
-                          {copiedId === `fam_fz_${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                          {copiedId === `fam_fz_${idx}` ? (isEn ? 'Copied' : 'Đã chép') : 'Raw'}
+                          {copiedId === `fam_fz_${idx}` ? (
+                            <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                          ) : null}
+                          {copiedId === `fam_fz_${idx}` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
                         </button>
                       </div>
                     ))}
@@ -490,47 +629,72 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
 
               {/* Continuous Zero Intervals */}
               {zeroSol.zeroIntervals.length > 0 && (
-                <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-2.5">
-                  <h3 className="font-display text-sm font-semibold text-slate-100">
+                <section className="space-y-2">
+                  <h2 className="px-0.5 text-[13.5px] font-semibold text-[#9BA3B0]">
                     {isEn ? 'Identically Zero Intervals (f(x) ≡ 0)' : 'Khoảng nghiệm liên tục (f(x) ≡ 0)'}
-                  </h3>
-                  <div className="grid gap-2.5 sm:grid-cols-2">
+                  </h2>
+                  <div className="rounded-[14px] border border-white/[0.08] bg-[#15181D] grid grid-cols-1 sm:grid-cols-2 overflow-hidden">
                     {zeroSol.zeroIntervals.map((zi, idx) => (
                       <div
                         key={idx}
-                        className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-950/80 px-3.5 py-2"
+                        className={`flex items-center justify-between gap-2 px-[18px] py-3.5 ${
+                          idx > 0 ? 'border-t border-white/[0.08]' : ''
+                        } ${idx % 2 === 1 ? 'sm:border-l sm:border-white/[0.08]' : ''} ${
+                          idx === 1 ? 'sm:border-t-0' : ''
+                        }`}
                       >
-                        <div className="text-sm text-emerald-200">
+                        <div className="text-[15px] text-[#62C3CF]">
                           <MathTex tex={`x \\in ${zi.notationLatex}`} />
                         </div>
-                        <span className="font-mono text-xs text-slate-400">{zi.notationUnicode}</span>
+                        <span className="font-mono text-[11.5px] text-[#9BA3B0]">{zi.notationUnicode}</span>
                       </div>
                     ))}
                   </div>
                 </section>
               )}
 
-              {/* Discrete Roots List */}
+              {/* Discrete Roots List — 2-col point-card grid */}
               {zeroSol.roots.length > 0 ? (
-                <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-display text-sm font-semibold text-slate-100">
+                <section className="space-y-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5">
+                    <h2 className="text-[13.5px] font-semibold text-[#9BA3B0]">
                       {isEn
                         ? `Concrete Roots of f(x) = 0 (${model.precision} significant digits)`
-                        : `Chi tiết nghiệm f(x) = 0 trong miền xét (${model.precision} chữ số có nghĩa)`}
-                    </h3>
-                    <span className="text-xs text-slate-400">
+                        : `Chi tiết nghiệm f(x) = 0 (${model.precision} chữ số có nghĩa)`}
+                    </h2>
+                    <span className="text-[12px] font-mono text-[#788292] tabular-nums">
                       {zeroSol.roots.length} {isEn ? 'root(s)' : 'nghiệm'}
                     </span>
                   </div>
 
-                  <div className="mt-3 grid gap-3 lg:grid-cols-2">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     {zeroSol.roots.map((r) => {
-                      const displayHeaderX = r.alias
-                        ? `${r.alias} ≈ ${r.xDecimal.slice(0, 14)}…`
+                      const xSymbol = r.alias ?? 'x';
+                      const isXExactSameAsDec =
+                        !!r.xExact &&
+                        (r.xExact.unicode.trim() === r.xDecimal.trim() ||
+                          r.xExact.raw.trim() === r.xDecimal.trim());
+                      const xRelOp =
+                        r.confidence === 'EXACT' && (!r.xExact || isXExactSameAsDec)
+                          ? '='
+                          : '≈';
+
+                      const headOp = r.alias
+                        ? r.confidence === 'EXACT' && isXExactSameAsDec
+                          ? '='
+                          : '≈'
+                        : r.xExact
+                          ? '='
+                          : r.confidence === 'EXACT'
+                            ? '='
+                            : '≈';
+                      const headValue = r.alias
+                        ? isXExactSameAsDec
+                          ? r.xExact!.unicode
+                          : `${r.xDecimal.slice(0, 12)}${r.xDecimal.length > 12 ? '…' : ''}`
                         : r.xExact
                           ? r.xExact.unicode
-                          : r.xDecimal.slice(0, 18);
+                          : `${r.xDecimal.slice(0, 14)}${r.xDecimal.length > 14 ? '…' : ''}`;
 
                       const rootRole = r.isBoundary
                         ? isEn
@@ -544,109 +708,102 @@ export function SymbolicLegendInspector({ model, locale }: SymbolicLegendInspect
                             ? 'Simple zero crossing'
                             : 'Nghiệm đơn';
 
+                      const badge = getConfidenceBadge(r.confidence, isEn);
+
                       return (
-                        <div
+                        <article
                           key={r.id}
-                          className="rounded border border-slate-800 bg-slate-950/80 p-3.5 space-y-2.5"
+                          className="min-w-0 rounded-[14px] border border-white/[0.08] bg-[#15181D] flex flex-col overflow-hidden"
                         >
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              {r.alias && (
-                                <span className="font-mono text-sm font-semibold text-amber-400">
-                                  {r.alias}
-                                </span>
-                              )}
-                              <span className="font-mono text-sm font-semibold text-slate-100">
-                                x = {displayHeaderX}
+                          <div className="px-[18px] py-4 flex flex-wrap items-center justify-between gap-3">
+                            <div className="font-mono text-[14.5px] font-semibold text-[#F2F4F7] tabular-nums min-w-0">
+                              <span className={r.alias ? 'text-[#E0B46A]' : 'text-[#F2F4F7]'}>
+                                {xSymbol}
+                              </span>{' '}
+                              {headOp} {headValue}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <span className="text-[12.5px] text-[#9BA3B0]">{rootRole}</span>
+                              <span
+                                className={`rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap ${badge.className}`}
+                              >
+                                {badge.label}
                               </span>
                             </div>
-                            <span className="text-xs text-slate-400">
-                              {r.confidence === 'EXACT'
-                                ? isEn
-                                  ? '● Exact algebraic'
-                                  : '● Chính xác đại số'
-                                : r.confidence === 'CERTIFIED'
-                                  ? isEn
-                                    ? '● Certified numerical'
-                                    : '● Đã chứng nhận'
-                                  : isEn
-                                    ? '▲ Approximate'
-                                    : '▲ Gần đúng'}
-                            </span>
-                          </div>
-
-                          <div className="text-xs text-slate-400">
-                            {rootRole} · {r.method}
                           </div>
 
                           {r.xExact && (
-                            <div className="flex items-center justify-between gap-2 rounded bg-slate-900/90 px-2.5 py-1.5">
-                              <div className="text-sm text-emerald-200 overflow-x-auto">
-                                <MathTex tex={`x = ${r.xExact.latex}`} />
+                            <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <span className="text-[12px] text-[#788292]">
+                                  {isEn ? `Exact root ${xSymbol}` : `Nghiệm chính xác ${xSymbol}`}
+                                </span>
+                                <div className="overflow-x-auto overflow-y-hidden math-scroll text-[14px] text-[#62C3CF]">
+                                  <MathTex tex={`${aliasToLatex(xSymbol)} = ${r.xExact.latex}`} />
+                                </div>
                               </div>
                               <button
                                 type="button"
                                 onClick={() => copyText(`${r.id}_ex`, r.xExact!.raw)}
-                                className="inline-flex items-center gap-1 text-xs font-mono text-slate-400 hover:text-white shrink-0"
+                                className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                                aria-label={isEn ? 'Copy exact root' : 'Sao chép nghiệm chính xác'}
+                                title={r.xExact.raw}
                               >
-                                {copiedId === `${r.id}_ex` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                                {r.xExact.raw}
+                                {copiedId === `${r.id}_ex` ? (
+                                  <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                                ) : null}
+                                {copiedId === `${r.id}_ex` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
                               </button>
                             </div>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => copyText(`${r.id}_dec`, r.xDecimal)}
-                            className="w-full text-left rounded border border-slate-800/90 bg-slate-900/60 px-2.5 py-1.5 transition-colors hover:border-emerald-500/40"
-                            title={isEn ? 'Click to copy full root value' : 'Nhấp để sao chép nghiệm đầy đủ'}
-                          >
-                            <div className="flex items-center justify-between text-[11px] text-slate-400">
-                              <span>
-                                {isEn
-                                  ? `Root x (${model.precision} digits)`
-                                  : `Nghiệm x (${model.precision} chữ số)`}
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-emerald-300">
-                                {copiedId === `${r.id}_dec` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                                {copiedId === `${r.id}_dec`
-                                  ? isEn
-                                    ? 'Copied'
-                                    : 'Đã chép'
-                                  : isEn
-                                    ? 'Copy'
-                                    : 'Sao chép'}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 break-all font-mono text-xs text-slate-200 tabular-nums">
-                              {r.xDecimal}
-                            </div>
-                          </button>
-
-                          {(r.xErrorBound || r.xIsolation) && (
-                            <div className="text-[11px] font-mono text-slate-500">
-                              {r.xErrorBound && (
-                                <span>
-                                  {isEn ? 'Error bound' : 'Sai số'}: {r.xErrorBound}
+                          {!isXExactSameAsDec && (
+                            <div className="border-t border-white/[0.08] px-[18px] py-3 flex items-center justify-between gap-3">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <span className="text-[12px] text-[#788292]">
+                                  {isEn ? `Root value ${xSymbol}` : `Giá trị nghiệm ${xSymbol}`}
                                 </span>
-                              )}
-                              {r.xIsolation && (
-                                <span>
-                                  {' '}
-                                  · {isEn ? 'Isolation interval' : 'Khoảng cô lập'}: [{r.xIsolation[0]}
-                                  {isEn ? ', ' : '; '}
-                                  {r.xIsolation[1]}]
+                                <span className="break-all font-mono text-[13.5px] text-[#F2F4F7] tabular-nums">
+                                  {xSymbol} {xRelOp} {r.xDecimal}
                                 </span>
-                              )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copyText(`${r.id}_dec`, r.xDecimal)}
+                                className="shrink-0 inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[#788292] transition-colors hover:bg-[#1C2027] hover:text-[#F2F4F7] whitespace-nowrap"
+                                aria-label={isEn ? 'Copy full root value' : 'Sao chép nghiệm đầy đủ'}
+                                title={isEn ? 'Copy' : 'Sao chép'}
+                              >
+                                {copiedId === `${r.id}_dec` ? (
+                                  <Check className="h-3.5 w-3.5 text-[#5BB98C]" />
+                                ) : null}
+                                {copiedId === `${r.id}_dec` ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
+                              </button>
                             </div>
                           )}
-                        </div>
+
+                          <div className="border-t border-white/[0.08] px-[18px] py-2.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono text-[#788292] tabular-nums bg-[#0E1013]/35 mt-auto">
+                            <span>{r.method}</span>
+                            {r.xErrorBound && (
+                              <span>
+                                {isEn ? 'Error' : 'Sai số'}: {r.xErrorBound}
+                              </span>
+                            )}
+                            {r.xIsolation && (
+                              <span>
+                                {isEn ? 'Isolation' : 'Khoảng cô lập'}: [{r.xIsolation[0]}
+                                {isEn ? ', ' : '; '}
+                                {r.xIsolation[1]}]
+                              </span>
+                            )}
+                          </div>
+                        </article>
                       );
                     })}
                   </div>
                 </section>
               ) : zeroSol.zeroIntervals.length === 0 && zeroSol.parametricFamilies.length === 0 ? (
-                <section className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-400">
+                <section className="rounded-[14px] border border-white/[0.08] bg-[#15181D] p-5 text-[13px] text-[#9BA3B0]">
                   {isEn
                     ? `The equation f(x) = 0 has no solutions on ${model.effectiveRangeLabel} (S = ∅).`
                     : `Phương trình f(x) = 0 vô nghiệm trên ${model.effectiveRangeLabel} (S = ∅).`}

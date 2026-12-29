@@ -142,18 +142,18 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="my-auto w-full max-w-2xl rounded-lg border border-slate-700 bg-[#0b1120] shadow-2xl">
+      <div className="my-auto w-full max-w-2xl overflow-hidden rounded-[14px] border border-white/[0.12] bg-[#15181D]">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-5 py-4">
           <div className="space-y-1">
             <h2
               id="vtfs-donate-title"
-              className="flex items-center gap-2 font-display text-base font-semibold text-white"
+              className="flex items-center gap-2 font-display text-base font-semibold text-[#F2F4F7]"
             >
-              <Heart className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+              <Heart className="h-4 w-4 text-[#62C3CF]" aria-hidden="true" />
               {isEn ? 'Support VTFs Project' : 'Ủng hộ dự án VTFs'}
             </h2>
-            <p className="text-xs leading-relaxed text-slate-300">
+            <p className="text-xs leading-relaxed text-[#9BA3B0]">
               {isEn
                 ? 'Scan the VietQR code with any Vietnamese banking app — no Zalo login required.'
                 : 'Quét mã VietQR bằng ứng dụng ngân hàng bất kỳ — không cần đăng nhập Zalo.'}
@@ -164,17 +164,17 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close dialog' : 'Đóng hộp thoại'}
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-400"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[6px] text-[#9BA3B0] transition-colors hover:bg-[#232831] hover:text-[#F2F4F7] focus-visible:outline-2 focus-visible:outline-[#62C3CF]"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="grid gap-6 p-5 md:grid-cols-[240px_1fr] md:items-start">
+        <div className="grid gap-6 bg-[#0E1013] p-5 md:grid-cols-[240px_1fr] md:items-start">
           {/* QR Column */}
           <div className="flex flex-col items-center gap-3">
-            <div className="flex w-full max-w-[240px] flex-col items-center justify-center rounded-lg border border-slate-700 bg-white p-3 min-h-[240px]">
+            <div className="flex w-full max-w-[240px] flex-col items-center justify-center rounded-[10px] border border-white/[0.08] bg-white p-3 min-h-[240px]">
               {!qrFailed ? (
                 <>
                   {qrLoading && (
@@ -192,7 +192,7 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
                       setQrLoading(false);
                       setQrFailed(true);
                     }}
-                    className={`h-auto w-full rounded object-contain ${qrLoading ? 'hidden' : 'block'}`}
+                    className={`h-auto w-full rounded-[6px] object-contain ${qrLoading ? 'hidden' : 'block'}`}
                   />
                 </>
               ) : (
@@ -214,15 +214,15 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
               <button
                 type="button"
                 onClick={() => void handleDownloadQr()}
-                className="inline-flex min-h-[44px] w-full max-w-[240px] items-center justify-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-500/60 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-400"
+                className="inline-flex min-h-[44px] w-full max-w-[240px] items-center justify-center gap-2 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-3 py-2 text-xs font-medium text-[#D5DAE2] transition-colors hover:border-[#62C3CF]/60 hover:bg-[#232831] hover:text-[#F2F4F7] focus-visible:outline-2 focus-visible:outline-[#62C3CF]"
               >
-                <Download className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                <Download className="h-4 w-4 text-[#62C3CF]" aria-hidden="true" />
                 {isEn ? 'Download QR Image' : 'Tải ảnh QR'}
               </button>
             )}
 
             {downloadNote && (
-              <p className="max-w-[240px] text-center text-[11px] leading-snug text-cyan-200">
+              <p className="max-w-[240px] text-center text-[11px] leading-snug text-[#62C3CF]">
                 {downloadNote}
               </p>
             )}
@@ -233,11 +233,11 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
             {/* Quick Amount Selector */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-200">
+                <span className="text-xs font-medium text-[#F2F4F7]">
                   {isEn ? 'Amount (VND)' : 'Chọn nhanh số tiền (VND)'}
                 </span>
                 {activeAmount !== null && (
-                  <span className="font-mono text-xs text-cyan-300 tabular-nums">
+                  <span className="font-mono text-xs text-[#62C3CF] tabular-nums">
                     {formatVnd(activeAmount)}
                   </span>
                 )}
@@ -254,10 +254,10 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
                         setCustomAmountRaw('');
                         setSelectedPreset(amt);
                       }}
-                      className={`min-h-[44px] rounded-md border px-2 py-2 font-mono text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-cyan-400 ${
+                      className={`min-h-[44px] rounded-[6px] border px-2 py-2 font-mono text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-[#62C3CF] ${
                         active
-                          ? 'border-cyan-500 bg-cyan-500/15 text-cyan-100'
-                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 hover:text-white'
+                          ? 'border-[#62C3CF]/50 bg-[#1C7D8A]/20 text-[#62C3CF]'
+                          : 'border-white/[0.08] bg-[#1C2027] text-[#D5DAE2] hover:border-white/[0.15] hover:bg-[#232831] hover:text-[#F2F4F7]'
                       }`}
                     >
                       {amt / 1000}k
@@ -270,10 +270,10 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
                     setCustomAmountRaw('');
                     setSelectedPreset(null);
                   }}
-                  className={`min-h-[44px] rounded-md border px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-400 ${
+                  className={`min-h-[44px] rounded-[6px] border px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#62C3CF] ${
                     !customAmountRaw.trim() && selectedPreset === null
-                      ? 'border-cyan-500 bg-cyan-500/15 text-cyan-100'
-                      : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500 hover:text-white'
+                      ? 'border-[#62C3CF]/50 bg-[#1C7D8A]/20 text-[#62C3CF]'
+                      : 'border-white/[0.08] bg-[#1C2027] text-[#D5DAE2] hover:border-white/[0.15] hover:bg-[#232831] hover:text-[#F2F4F7]'
                   }`}
                 >
                   {isEn ? 'Any' : 'Tự chọn'}
@@ -291,10 +291,10 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
                   value={customAmountRaw}
                   onChange={(e) => setCustomAmountRaw(e.target.value)}
                   placeholder={isEn ? 'Or enter custom amount (e.g. 30000)' : 'Hoặc tự nhập số tiền (ví dụ: 30000)'}
-                  className="min-h-[44px] w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-[10px] border border-white/[0.08] bg-[#15181D] px-3 py-2 font-mono text-xs text-[#F2F4F7] placeholder:text-[#788292] focus:border-[#62C3CF] focus:outline-none"
                 />
                 {customAmountInvalid && (
-                  <p className="mt-1 text-[11px] text-amber-300">
+                  <p className="mt-1 text-[11px] text-[#E0B46A]">
                     {isEn
                       ? 'Enter an amount between 1,000 and 500,000,000 VND.'
                       : 'Vui lòng nhập từ 1.000 đến 500.000.000 đ.'}
@@ -304,14 +304,14 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
             </div>
 
             {/* Bank Details */}
-            <div className="divide-y divide-slate-800 border-y border-slate-800">
+            <div className="divide-y divide-white/[0.08] border-y border-white/[0.08]">
               {infoRows.map((row) => (
                 <div key={row.key} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="min-w-0">
-                    <div className="text-[11px] text-slate-400">{row.label}</div>
+                    <div className="text-[11px] text-[#788292]">{row.label}</div>
                     <div
-                      className={`text-sm font-medium text-white break-all ${
-                        row.mono ? 'font-mono tracking-wide' : ''
+                      className={`text-sm font-medium text-[#F2F4F7] break-all ${
+                        row.mono ? 'font-mono tracking-wide tabular-nums' : ''
                       }`}
                     >
                       {row.value}
@@ -320,16 +320,16 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
                   <button
                     type="button"
                     onClick={() => void handleCopyField(row.key, row.value)}
-                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-500/60 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-400 whitespace-nowrap"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-3 py-1.5 text-xs font-medium text-[#D5DAE2] transition-colors hover:border-[#62C3CF]/60 hover:bg-[#232831] hover:text-[#F2F4F7] focus-visible:outline-2 focus-visible:outline-[#62C3CF] whitespace-nowrap"
                   >
                     {copiedField === row.key ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                        <Check className="h-3.5 w-3.5 text-[#5BB98C]" aria-hidden="true" />
                         <span>{isEn ? 'Copied' : 'Đã chép'}</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                        <Copy className="h-3.5 w-3.5 text-[#9BA3B0]" aria-hidden="true" />
                         <span>{isEn ? 'Copy' : 'Sao chép'}</span>
                       </>
                     )}
@@ -339,8 +339,8 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
             </div>
 
             {/* Notes, Fallback Link & Secondary Zalo */}
-            <div className="space-y-2 text-xs leading-relaxed text-slate-300">
-              <p className="text-slate-300">
+            <div className="space-y-2 text-xs leading-relaxed text-[#9BA3B0]">
+              <p>
                 {isEn
                   ? 'Please keep the memo "SEVQR UNG HO VTF" unchanged (required by SePay for VietinBank). Payments are verified manually — this page does not show automatic confirmation.'
                   : 'Vui lòng giữ nguyên nội dung "SEVQR UNG HO VTF" (bắt buộc theo chuẩn SePay cho VietinBank). Trang này không tự động báo đã nhận tiền do chưa tích hợp webhook.'}
@@ -351,7 +351,7 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
                   href={DONATE_FALLBACK_FORM_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 text-cyan-300 underline-offset-4 hover:underline"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 text-[#62C3CF] underline-offset-4 hover:underline"
                 >
                   <span>{isEn ? 'Fallback support form' : 'Biểu mẫu ủng hộ dự phòng'}</span>
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -360,7 +360,7 @@ export function DonateQrModal({ isOpen, onClose, isEn = false }: DonateQrModalPr
                   href={ZALO_CONTACT_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-[44px] items-center gap-1 text-slate-400 transition-colors hover:text-slate-200"
+                  className="inline-flex min-h-[44px] items-center gap-1 text-[#9BA3B0] transition-colors hover:text-[#F2F4F7]"
                 >
                   <span>{isEn ? `Contact (Zalo): ${ZALO_CONTACT_PHONE}` : `Liên hệ phụ (Zalo): ${ZALO_CONTACT_PHONE}`}</span>
                 </a>

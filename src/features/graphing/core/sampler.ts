@@ -5,9 +5,13 @@ export interface Polyline2D {
   points: Array<{ x: number; y: number }>;
 }
 
-const MAX_SUBDIV_DEPTH = 6;
-const MAX_TOTAL_POINTS = 16000;
+const MAX_SUBDIV_DEPTH = 5;
+const MAX_TOTAL_POINTS = 4000;
 const EDGE_BISECT_ITERS = 50;
+
+export interface SampleOptions {
+  coarse?: boolean;
+}
 
 /**
  * Finds the domain edge between a finite point xIn and an undefined (NaN/Inf) point xOut.
@@ -18,14 +22,15 @@ function bisectDomainBoundary(
   xIn: number,
   yIn: number,
   xOut: number,
-  ySpan: number
+  ySpan: number,
+  iters = EDGE_BISECT_ITERS
 ): { x: number; y: number } | null {
   let lo = xIn;
   let hi = xOut;
   let lastValidX = xIn;
   let lastValidY = yIn;
 
-  for (let i = 0; i < EDGE_BISECT_ITERS; i++) {
+  for (let i = 0; i < iters; i++) {
     const mid = 0.5 * (lo + hi);
     if (mid === lo || mid === hi) break;
     const ym = evalY(mid);
@@ -61,13 +66,25 @@ function sampleInterval1D(
   xStart: number,
   xEnd: number,
   viewport: GraphViewport,
-  widthPx: number
+  widthPx: number,
+  options?: SampleOptions
 ): Polyline2D[] {
   if (!(xEnd > xStart) || widthPx <= 0) return [];
 
+  const coarse = options?.coarse === true;
+  const maxSubdivDepth = coarse ? 2 : MAX_SUBDIV_DEPTH;
+  const maxTotalPoints = coarse ? Math.min(700, MAX_TOTAL_POINTS) : MAX_TOTAL_POINTS;
+  const edgeIters = coarse ? 18 : EDGE_BISECT_ITERS;
+
   const ySpan = Math.max(1e-9, viewport.yMax - viewport.yMin);
   const viewFrac = Math.min(1, (xEnd - xStart) / Math.max(1e-9, viewport.xMax - viewport.xMin));
-  const baseSteps = Math.max(48, Math.min(640, Math.round(widthPx * viewFrac * 0.9)));
+  const widthCap = coarse
+    ? Math.max(48, Math.min(260, Math.round(widthPx * 0.35)))
+    : Math.max(64, Math.min(1600, Math.round(widthPx * 1.15)));
+  const baseSteps = Math.max(
+    coarse ? 36 : 48,
+    Math.min(widthCap, Math.round(widthPx * viewFrac * (coarse ? 0.35 : 1.0)))
+  );
   const dx = (xEnd - xStart) / baseSteps;
 
   const segments: Polyline2D[] = [];
@@ -88,7 +105,7 @@ function sampleInterval1D(
   };
 
   const refineSegment = (x0: number, y0: number, x1: number, y1: number, depth: number) => {
-    if (totalPoints >= MAX_TOTAL_POINTS) {
+    if (totalPoints >= maxTotalPoints) {
       pushPoint(x1, y1);
       return;
     }
@@ -99,9 +116,9 @@ function sampleInterval1D(
     if (!Number.isFinite(ym)) {
       // Interior gap / undefined point strictly between two valid samples (x0, x1):
       // bisect BOTH sides so each branch reaches right up to its domain boundary.
-      const leftEdge = bisectDomainBoundary(evalY, x0, y0, xm, ySpan);
+      const leftEdge = bisectDomainBoundary(evalY, x0, y0, xm, ySpan, edgeIters);
       if (leftEdge) {
-        if (depth < MAX_SUBDIV_DEPTH - 1 && Math.abs(leftEdge.x - x0) > dx * 1e-4) {
+        if (depth < maxSubdivDepth - 1 && Math.abs(leftEdge.x - x0) > dx * 1e-4) {
           const midL = 0.5 * (x0 + leftEdge.x);
           const yMidL = evalY(midL);
           if (Number.isFinite(yMidL)) {
@@ -116,10 +133,10 @@ function sampleInterval1D(
       }
       flush();
 
-      const rightEdge = bisectDomainBoundary(evalY, x1, y1, xm, ySpan);
+      const rightEdge = bisectDomainBoundary(evalY, x1, y1, xm, ySpan, edgeIters);
       if (rightEdge) {
         pushPoint(rightEdge.x, rightEdge.y);
-        if (depth < MAX_SUBDIV_DEPTH - 1 && Math.abs(x1 - rightEdge.x) > dx * 1e-4) {
+        if (depth < maxSubdivDepth - 1 && Math.abs(x1 - rightEdge.x) > dx * 1e-4) {
           const midR = 0.5 * (rightEdge.x + x1);
           const yMidR = evalY(midR);
           if (Number.isFinite(yMidR)) {
@@ -150,7 +167,7 @@ function sampleInterval1D(
         Math.abs(ym - y0) > ySpan * 2 ||
         Math.abs(y1 - ym) > ySpan * 2);
 
-    if (depth >= MAX_SUBDIV_DEPTH) {
+    if (depth >= maxSubdivDepth) {
       if (isOppositePole || yJump01 > ySpan * 1.45) {
         flush();
       }
@@ -162,7 +179,7 @@ function sampleInterval1D(
       (y0 > viewport.yMax + ySpan * 0.5 && y1 > viewport.yMax + ySpan * 0.5 && ym > viewport.yMax + ySpan * 0.5) ||
       (y0 < viewport.yMin - ySpan * 0.5 && y1 < viewport.yMin - ySpan * 0.5 && ym < viewport.yMin - ySpan * 0.5);
 
-    if (!bothOutOfView && (bend > ySpan * 0.006 || isSteepJump)) {
+    if (!bothOutOfView && (bend > ySpan * (coarse ? 0.018 : 0.006) || isSteepJump)) {
       refineSegment(x0, y0, xm, ym, depth + 1);
       if (current.length === 0) pushPoint(xm, ym);
       refineSegment(xm, ym, x1, y1, depth + 1);
@@ -183,7 +200,7 @@ function sampleInterval1D(
     if (!Number.isFinite(y)) {
       if (Number.isFinite(prevY)) {
         // Leaving domain: bisect right up to the exact right endpoint before flushing
-        const edge = bisectDomainBoundary(evalY, prevX, prevY, x, ySpan);
+        const edge = bisectDomainBoundary(evalY, prevX, prevY, x, ySpan, edgeIters);
         if (edge && Math.abs(edge.x - prevX) > 1e-13) {
           refineSegment(prevX, prevY, edge.x, edge.y, 1);
         }
@@ -195,7 +212,7 @@ function sampleInterval1D(
     }
     if (!Number.isFinite(prevY)) {
       // Entering domain: bisect back to the exact left endpoint before starting branch
-      const edge = bisectDomainBoundary(evalY, x, y, prevX, ySpan);
+      const edge = bisectDomainBoundary(evalY, x, y, prevX, ySpan, edgeIters);
       if (edge) {
         pushPoint(edge.x, edge.y);
         if (Math.abs(x - edge.x) > 1e-13) {
@@ -223,10 +240,11 @@ export function sampleExplicitFunction(
   evalY: (x: number) => number,
   viewport: GraphViewport,
   widthPx: number,
-  domainSpans?: readonly FrozenDomainSpan[]
+  domainSpans?: readonly FrozenDomainSpan[],
+  options?: SampleOptions
 ): Polyline2D[] {
   if (!domainSpans || domainSpans.length === 0) {
-    return sampleInterval1D(evalY, viewport.xMin, viewport.xMax, viewport, widthPx);
+    return sampleInterval1D(evalY, viewport.xMin, viewport.xMax, viewport, widthPx, options);
   }
 
   const all: Polyline2D[] = [];
@@ -236,7 +254,7 @@ export function sampleExplicitFunction(
     const lo = Math.max(viewport.xMin, sp.leftInclusive ? sp.left : sp.left + eps);
     const hi = Math.min(viewport.xMax, sp.rightInclusive ? sp.right : sp.right - eps);
     if (hi > lo) {
-      const segs = sampleInterval1D(evalY, lo, hi, viewport, widthPx);
+      const segs = sampleInterval1D(evalY, lo, hi, viewport, widthPx, options);
       // Guarantee exact closed domain endpoint coordinates are included when inside viewport
       if (segs.length > 0 && sp.leftInclusive && Number.isFinite(sp.left) && sp.left >= viewport.xMin && sp.left <= viewport.xMax) {
         const yL = evalY(sp.left);
@@ -266,7 +284,8 @@ export function sampleExplicitFunction(
 export function sampleExplicitInY(
   evalX: (y: number) => number,
   viewport: GraphViewport,
-  heightPx: number
+  heightPx: number,
+  options?: SampleOptions
 ): Polyline2D[] {
   const swappedVp: GraphViewport = {
     xMin: viewport.yMin,
@@ -274,7 +293,7 @@ export function sampleExplicitInY(
     yMin: viewport.xMin,
     yMax: viewport.xMax,
   };
-  const segs = sampleInterval1D(evalX, viewport.yMin, viewport.yMax, swappedVp, heightPx);
+  const segs = sampleInterval1D(evalX, viewport.yMin, viewport.yMax, swappedVp, heightPx, options);
   return segs.map((s) => ({
     points: s.points.map((p) => ({ x: p.y, y: p.x })),
   }));

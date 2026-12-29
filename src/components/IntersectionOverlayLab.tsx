@@ -8,9 +8,10 @@ import {
   Magnet,
   RotateCcw,
   Search,
+  Share2,
   SlidersHorizontal,
 } from 'lucide-react';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildInteractiveTableScene } from '../engine/coordinate_mapper';
 import {
   buildCompositeRulesFromInnerExpr,
@@ -29,6 +30,8 @@ import {
   ADVANCED_INTERSECTION_CASES,
   AdvancedCaseId,
   AdvancedDiscussionRow,
+  computeIntegerMStats,
+  formatShort6,
   solveAdvancedCaseAD,
 } from '../engine/intersection_groups_ad';
 import {
@@ -38,13 +41,16 @@ import {
   ExtendedSolveResult,
   IneqOp,
   IneqQuantifier,
+  IneqRhsMode,
   isExtendedCaseId,
+  RootCountComparator,
   RootScope,
   solveExtendedCaseEJ,
   TangentMode,
 } from '../engine/intersection_groups_ej';
 import { SvgThemeMode } from '../engine/m13_svg_renderer';
 import { MathematicalDataModel } from '../engine/types';
+import { detectPeriodicTrigMeta } from '../features/graphing/core/periodicTrig';
 import { ResolvedLocale } from '../i18n';
 import { TransformedOverlayPlot } from './TransformedOverlayPlot';
 
@@ -116,7 +122,12 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
   const [caseId, setCaseId] = useState<AnyCaseId>('A_fm');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectorOpen, setSelectorOpen] = useState<boolean>(true);
+  const [expandedGroups, setExpandedGroups] = useState<Set<AllIntersectionGroupId>>(() => new Set(['A', 'G', 'H', 'I', 'J']));
   const [traceOpen, setTraceOpen] = useState<boolean>(false);
+  const [stepsOpen, setStepsOpen] = useState<boolean>(false);
+  const [copiedLatex, setCopiedLatex] = useState<boolean>(false);
+  const [copiedShare, setCopiedShare] = useState<boolean>(false);
+  const [fullValPopup, setFullValPopup] = useState<{ label: string; value: string } | null>(null);
 
   // Group A–D inputs
   const [gExprInput, setGExprInput] = useState<string>('m^2 - 2*m');
@@ -137,9 +148,24 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
   const [isolateBExpr, setIsolateBExpr] = useState<string>('-x');
   const [intervalA, setIntervalA] = useState<number>(-2);
   const [intervalB, setIntervalB] = useState<number>(2);
+  const [intervalAInclusive, setIntervalAInclusive] = useState<boolean>(true);
+  const [intervalBInclusive, setIntervalBInclusive] = useState<boolean>(true);
+  const [intervalAInf, setIntervalAInf] = useState<boolean>(false);
+  const [intervalBInf, setIntervalBInf] = useState<boolean>(false);
   const [rootScope, setRootScope] = useState<RootScope>('pos');
+  const [rootComparator, setRootComparator] = useState<RootCountComparator>('exact');
+  const [rootTargetK, setRootTargetK] = useState<number>(2);
+  const [comboPosCount, setComboPosCount] = useState<number>(1);
+  const [comboNegCount, setComboNegCount] = useState<number>(1);
+  const [countMultiplicity, setCountMultiplicity] = useState<boolean>(false);
   const [ineqOp, setIneqOp] = useState<IneqOp>('>=');
   const [ineqQuantifier, setIneqQuantifier] = useState<IneqQuantifier>('forall');
+  const [ineqRhsMode, setIneqRhsMode] = useState<IneqRhsMode>('m');
+
+  // Integer m counter in [α; β]
+  const [intMAlpha, setIntMAlpha] = useState<number>(-10);
+  const [intMBeta, setIntMBeta] = useState<number>(10);
+  const [intMEnabled, setIntMEnabled] = useState<boolean>(false);
 
   const [exactKFilter, setExactKFilter] = useState<string>('');
   const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
@@ -149,9 +175,36 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
   const [mValue, setMValue] = useState<number>(0);
   const [mValueDec, setMValueDec] = useState<string | null>(null);
 
+  // Restore caseId & m from URL hash if present (§6.2)
+  useEffect(() => {
+    try {
+      const h = window.location.hash.replace(/^#/, '');
+      if (!h.startsWith('vtfs=')) return;
+      const params = new URLSearchParams(h.slice(5));
+      const cid = params.get('c');
+      if (cid && ALL_CASES.some((x) => x.id === cid)) {
+        setCaseId(cid as AnyCaseId);
+        const found = ALL_CASES.find((x) => x.id === cid);
+        if (found) setExpandedGroups((prev) => new Set(prev).add(found.group));
+      }
+      const mv = params.get('m');
+      if (mv !== null && Number.isFinite(Number(mv))) {
+        setMValue(Number(mv));
+        setMValueDec(mv);
+      }
+    } catch {
+      // ignore malformed hash
+    }
+  }, []);
+
   const activeMeta = useMemo(
     () => ALL_CASES.find((c) => c.id === caseId) ?? ALL_CASES[0],
     [caseId]
+  );
+
+  const periodicMeta = useMemo(
+    () => detectPeriodicTrigMeta(model.ast, model.periodicity),
+    [model.ast, model.periodicity]
   );
 
   // Filter grouped cases by search query
@@ -195,9 +248,19 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
       isolateBExpr,
       intervalA,
       intervalB,
+      intervalAInclusive,
+      intervalBInclusive,
+      intervalAInf,
+      intervalBInf,
       rootScope,
+      rootComparator,
+      rootTargetK,
+      comboPosCount,
+      comboNegCount,
+      countMultiplicity,
       ineqOp,
       ineqQuantifier,
+      ineqRhsMode,
     }),
     [
       effectiveM,
@@ -218,9 +281,19 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
       isolateBExpr,
       intervalA,
       intervalB,
+      intervalAInclusive,
+      intervalBInclusive,
+      intervalAInf,
+      intervalBInf,
       rootScope,
+      rootComparator,
+      rootTargetK,
+      comboPosCount,
+      comboNegCount,
+      countMultiplicity,
       ineqOp,
       ineqQuantifier,
+      ineqRhsMode,
     ]
   );
 
@@ -259,9 +332,19 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
     isolateBExpr,
     intervalA,
     intervalB,
+    intervalAInclusive,
+    intervalBInclusive,
+    intervalAInf,
+    intervalBInf,
     rootScope,
+    rootComparator,
+    rootTargetK,
+    comboPosCount,
+    comboNegCount,
+    countMultiplicity,
     ineqOp,
     ineqQuantifier,
+    ineqRhsMode,
     locale,
   ]);
 
@@ -467,9 +550,15 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
       return typeof c.minBound === 'number' && Math.abs(effectiveM - c.minBound) < 1e-4;
     }
     const loOk =
-      c.minBound === '-Inf' ? true : typeof c.minBound === 'number' && effectiveM > c.minBound + 1e-4;
+      c.minBound === '-Inf'
+        ? true
+        : typeof c.minBound === 'number' &&
+          (c.leftInclusive ? effectiveM >= c.minBound - 1e-6 : effectiveM > c.minBound + 1e-6);
     const hiOk =
-      c.maxBound === '+Inf' ? true : typeof c.maxBound === 'number' && effectiveM < c.maxBound - 1e-4;
+      c.maxBound === '+Inf'
+        ? true
+        : typeof c.maxBound === 'number' &&
+          (c.rightInclusive ? effectiveM <= c.maxBound + 1e-6 : effectiveM < c.maxBound - 1e-6);
     return loOk && hiOk;
   };
 
@@ -479,6 +568,25 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
     const n = Number(t);
     return Number.isInteger(n) && n >= 0 ? n : null;
   }, [exactKFilter]);
+
+  const integerMStats = useMemo(() => {
+    if (!intMEnabled || discussionRows.length === 0) return null;
+    return computeIntegerMStats(
+      discussionRows,
+      (rc) => {
+        if (caseId === 'I_ineq') return rc === 1;
+        if (kFilterParsed !== null) {
+          if (typeof rc !== 'number') return false;
+          if (rootComparator === 'at_least') return rc >= kFilterParsed;
+          if (rootComparator === 'at_most') return rc <= kFilterParsed;
+          return rc === kFilterParsed;
+        }
+        return rc === 1 || (typeof rc === 'number' && rc > 0);
+      },
+      intMAlpha,
+      intMBeta
+    );
+  }, [intMEnabled, discussionRows, caseId, kFilterParsed, rootComparator, intMAlpha, intMBeta]);
 
   const snapPointCases = useMemo(
     () => discussionRows.filter((c) => c.type === 'point' && Number.isFinite(c.sampleM)),
@@ -533,34 +641,76 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
           ? `Roots: ${advResult.rootCount}`
           : `Số nghiệm: ${advResult.rootCount}`;
 
-  const isJCase = caseId === 'J_extrema_abs_fx_plus_m' || caseId === 'J_extrema_f_abs_x_plus_m';
+  const handleCopyLatexSteps = useCallback(() => {
+    const latexLines = advResult.stepsLatex ?? [];
+    if (latexLines.length === 0) return;
+    const txt = latexLines.join('\n');
+    const fallback = () => setManualCopyText(txt);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(txt).then(() => {
+        setCopiedLatex(true);
+        setTimeout(() => setCopiedLatex(false), 1800);
+      }).catch(fallback);
+    } else {
+      fallback();
+    }
+  }, [advResult.stepsLatex]);
+
+  const handleShareLink = useCallback(() => {
+    try {
+      const q = new URLSearchParams();
+      q.set('f', model.originalInput || model.rawFormula);
+      q.set('c', caseId);
+      q.set('m', String(effectiveM));
+      const hash = `#vtfs=${q.toString()}`;
+      window.history.replaceState(null, '', hash);
+      const url = window.location.href;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(url).then(() => {
+          setCopiedShare(true);
+          setTimeout(() => setCopiedShare(false), 1800);
+        }).catch(() => setManualCopyText(url));
+      } else {
+        setManualCopyText(url);
+      }
+    } catch {
+      // ignore
+    }
+  }, [model.originalInput, model.rawFormula, caseId, effectiveM]);
+
+  const isJCase =
+    caseId === 'J_extrema_abs_fx_plus_m' ||
+    caseId === 'J_extrema_f_abs_x_plus_m' ||
+    caseId === 'J_extrema_abs_f_abs_x_plus_m' ||
+    caseId === 'J_extrema_f_abs_x_minus_a_plus_m' ||
+    caseId === 'J_extrema_abs_f_u_plus_m';
 
   return (
-    <div className="space-y-4">
+    <div className="divide-y divide-white/[0.08]">
       {/* Top Control Panel */}
-      <div className="border-b border-slate-800 bg-slate-950/60 px-4 py-3 space-y-3">
+      <div className="bg-[#15181D] px-4 py-3 space-y-2.5">
         {/* Grouped Searchable Selector Header */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setSelectorOpen((o) => !o)}
-              className="inline-flex items-center gap-1.5 rounded border border-orange-500/40 bg-orange-500/15 px-2.5 py-1.5 text-xs font-medium text-orange-100 hover:bg-orange-500/20"
+              className="inline-flex items-center gap-1.5 rounded-[6px] border border-[#62C3CF]/40 bg-[#1C7D8A]/15 px-2.5 py-1.5 text-xs font-medium text-[#62C3CF] transition-colors hover:bg-[#1C7D8A]/25"
             >
-              <span className="font-mono font-semibold text-orange-300">{activeMeta.group}</span>
+              <span className="font-mono font-semibold text-[#62C3CF]">{activeMeta.group}</span>
               <span className="font-mono truncate max-w-[210px] sm:max-w-none">{activeMeta.formula}</span>
               {selectorOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
 
             <span
-              className={`inline-flex items-center rounded border px-2.5 py-1 font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
+              className={`inline-flex items-center rounded-[6px] border px-2 py-1 font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
                 !advResult.supported
-                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                  ? 'border-[#DC7B84]/30 bg-[#DC7B84]/10 text-[#DC7B84]'
                   : caseId === 'I_ineq'
                     ? advResult.rootCount === 1
-                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                      : 'border-rose-500/50 bg-rose-500/15 text-rose-200'
-                    : 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      ? 'border-[#5BB98C]/30 bg-[#5BB98C]/10 text-[#5BB98C]'
+                      : 'border-[#DC7B84]/30 bg-[#DC7B84]/10 text-[#DC7B84]'
+                    : 'border-[#62C3CF]/30 bg-[#1C7D8A]/15 text-[#62C3CF]'
               }`}
             >
               {rootBadgeText}
@@ -572,16 +722,26 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
               <button
                 type="button"
                 onClick={() => setSnapEnabled((s) => !s)}
-                className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   snapEnabled
-                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                    ? 'border-[#62C3CF]/40 bg-[#1C7D8A]/15 text-[#62C3CF]'
+                    : 'border-white/[0.08] bg-[#1C2027] text-[#9BA3B0] hover:text-[#D5DAE2]'
                 }`}
               >
                 <Magnet className="h-3.5 w-3.5" aria-hidden="true" />
                 {isEn ? 'Snap' : 'Bắt dính'}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleShareLink}
+              className="inline-flex items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2.5 py-1.5 text-xs text-[#D5DAE2] transition-colors hover:border-[#62C3CF]/50 hover:text-[#F2F4F7] whitespace-nowrap"
+              title={isEn ? 'Copy share link' : 'Sao chép liên kết chia sẻ'}
+            >
+              {copiedShare ? <Check className="h-3.5 w-3.5 text-[#5BB98C]" /> : <Share2 className="h-3.5 w-3.5" />}
+              {copiedShare ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Share' : 'Chia sẻ'}
+            </button>
 
             <button
               type="button"
@@ -596,7 +756,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                 }
                 setSnappedLabel(null);
               }}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2.5 py-1.5 text-xs text-[#D5DAE2] transition-colors hover:border-white/[0.15] hover:text-[#F2F4F7] whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               {isEn ? 'Center m' : 'Đưa m về giữa'}
@@ -606,9 +766,9 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
 
         {/* Grouped searchable menu for ALL Groups A–J */}
         {selectorOpen && (
-          <div className="rounded-md border border-slate-800 bg-slate-950 p-2.5 space-y-2.5">
+          <div className="rounded-[6px] border border-white/[0.08] bg-[#0E1013] p-2.5 space-y-2.5">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#788292]" />
               <input
                 type="text"
                 value={searchQuery}
@@ -618,49 +778,72 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                     ? 'Search Groups A–J (abs, composite, tangent, isolate, interval, inequality, extrema...)'
                     : 'Tìm dạng tương giao A–J (trị tuyệt đối, hàm hợp, tiếp tuyến, cô lập, [a;b], BPT, cực trị...)'
                 }
-                className="w-full rounded border border-slate-700 bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                className="w-full rounded-[6px] border border-white/[0.08] bg-[#15181D] pl-8 pr-3 py-1.5 text-xs text-[#F2F4F7] placeholder:text-[#788292] focus:border-[#62C3CF] focus:outline-none"
               />
             </div>
 
             {filteredGroups.length === 0 ? (
-              <div className="py-3 text-center text-xs text-slate-400">
+              <div className="py-3 text-center text-xs text-[#9BA3B0]">
                 {isEn ? 'No matching intersection form found.' : 'Không tìm thấy dạng tương giao phù hợp.'}
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[340px] overflow-y-auto pr-0.5">
-                {filteredGroups.map(({ group, items }) => (
-                  <div key={group} className="rounded border border-slate-800/80 bg-slate-900/40 p-2 space-y-1.5">
-                    <div className="text-[11px] font-semibold text-slate-300">
-                      {isEn ? GROUP_LABELS[group].en : GROUP_LABELS[group].vi}
+              <div className="divide-y divide-white/[0.08] border border-white/[0.08] rounded-[8px] overflow-hidden">
+                {filteredGroups.map(({ group, items }) => {
+                  const isOpen = searchQuery.trim().length > 0 || expandedGroups.has(group);
+                  const hasActive = items.some((it) => it.id === caseId);
+                  return (
+                    <div key={group} className="bg-[#15181D]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedGroups((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(group)) next.delete(group);
+                            else next.add(group);
+                            return next;
+                          });
+                        }}
+                        className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[11.5px] font-medium hover:bg-[#1C2027] transition-colors"
+                      >
+                        <span className={hasActive ? 'text-[#62C3CF]' : 'text-[#D5DAE2]'}>
+                          {isEn ? GROUP_LABELS[group].en : GROUP_LABELS[group].vi}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-[#788292]">
+                          <span className="font-mono text-[10px]">{items.length}</span>
+                          {isOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                        </span>
+                      </button>
+                      {isOpen && (
+                        <div className="flex flex-wrap gap-1.5 px-3 pb-2.5 pt-1 bg-[#0E1013]/50">
+                          {items.map((item) => {
+                            const selected = item.id === caseId;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => {
+                                  setCaseId(item.id);
+                                  setSnappedLabel(null);
+                                  if (item.id === 'B_abs_fx' || item.id === 'B_abs_f_abs_x' || item.id === 'C_abs_fu') {
+                                    if (mValue < 0) setMValue(1);
+                                  }
+                                }}
+                                title={isEn ? item.labelEn : item.labelVi}
+                                className={`rounded-[6px] border px-2 py-1 text-left font-mono text-[11px] transition-colors ${
+                                  selected
+                                    ? 'border-[#62C3CF] bg-[#1C7D8A]/20 text-[#62C3CF]'
+                                    : 'border-white/[0.08] bg-[#1C2027] text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7]'
+                                }`}
+                              >
+                                {item.formula}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {items.map((item) => {
-                        const selected = item.id === caseId;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setCaseId(item.id);
-                              setSnappedLabel(null);
-                              if (item.id === 'B_abs_fx' || item.id === 'B_abs_f_abs_x' || item.id === 'C_abs_fu') {
-                                if (mValue < 0) setMValue(1);
-                              }
-                            }}
-                            title={isEn ? item.labelEn : item.labelVi}
-                            className={`rounded border px-2 py-1 text-left font-mono text-[11px] transition-colors ${
-                              selected
-                                ? 'border-orange-400 bg-orange-500/20 text-orange-100'
-                                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-cyan-500/50 hover:text-white'
-                            }`}
-                          >
-                            {item.formula}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -668,10 +851,10 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
 
         {/* Conditional parameter inputs (A–D) */}
         {(activeMeta.needsA || activeMeta.needsB) && (
-          <div className="flex flex-wrap items-center gap-3 rounded border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2 text-xs">
             {activeMeta.needsA && (
-              <label className="flex items-center gap-1.5 font-mono text-slate-300">
-                <span className="text-cyan-300">a =</span>
+              <label className="flex items-center gap-1.5 font-mono text-[#D5DAE2]">
+                <span className="text-[#62C3CF]">a =</span>
                 <input
                   type="number"
                   step="0.5"
@@ -680,13 +863,13 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) setAVal(v);
                   }}
-                  className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                  className="w-24 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
                 />
               </label>
             )}
             {activeMeta.needsB && (
-              <label className="flex items-center gap-1.5 font-mono text-slate-300">
-                <span className="text-cyan-300">b =</span>
+              <label className="flex items-center gap-1.5 font-mono text-[#D5DAE2]">
+                <span className="text-[#62C3CF]">b =</span>
                 <input
                   type="number"
                   step="0.5"
@@ -695,7 +878,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) setBVal(v);
                   }}
-                  className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                  className="w-24 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
                 />
               </label>
             )}
@@ -703,14 +886,14 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
         )}
 
         {activeMeta.needsG && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
-            <span className="font-mono text-xs text-orange-300 whitespace-nowrap">g(m) =</span>
+          <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2">
+            <span className="font-mono text-xs text-[#62C3CF] whitespace-nowrap">g(m) =</span>
             <input
               type="text"
               value={gExprInput}
               onChange={(e) => setGExprInput(e.target.value)}
               placeholder="m^2 - 2*m"
-              className="min-w-[160px] flex-1 bg-slate-950 rounded border border-slate-700 px-2.5 py-1 font-mono text-xs text-white focus:border-orange-400 focus:outline-none"
+              className="min-w-[160px] flex-1 bg-[#1C2027] rounded-[6px] border border-white/[0.08] px-2.5 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
               spellCheck={false}
             />
             <div className="flex flex-wrap gap-1">
@@ -719,7 +902,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                   key={ex}
                   type="button"
                   onClick={() => setGExprInput(ex)}
-                  className="rounded border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-orange-400/50 hover:text-white"
+                  className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-[11px] text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7]"
                 >
                   {ex}
                 </button>
@@ -729,14 +912,14 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
         )}
 
         {activeMeta.needsU && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
-            <span className="font-mono text-xs text-cyan-300 whitespace-nowrap">t = u(x) =</span>
+          <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2">
+            <span className="font-mono text-xs text-[#62C3CF] whitespace-nowrap">t = u(x) =</span>
             <input
               type="text"
               value={uExprInput}
               onChange={(e) => setUExprInput(e.target.value)}
               placeholder="x^2 - 2"
-              className="min-w-[160px] flex-1 bg-slate-950 rounded border border-slate-700 px-2.5 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+              className="min-w-[160px] flex-1 bg-[#1C2027] rounded-[6px] border border-white/[0.08] px-2.5 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
               spellCheck={false}
             />
             <div className="flex flex-wrap gap-1">
@@ -745,7 +928,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                   key={ex}
                   type="button"
                   onClick={() => setUExprInput(ex)}
-                  className="rounded border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-cyan-400/50 hover:text-white"
+                  className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-[11px] text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7]"
                 >
                   {ex}
                 </button>
@@ -755,34 +938,34 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
         )}
 
         {activeMeta.needsQuad && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs">
-            <label className="flex items-center gap-1 font-mono text-slate-300">
-              <span className="text-orange-300">a(m)=</span>
+          <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2 text-xs">
+            <label className="flex items-center gap-1 font-mono text-[#D5DAE2]">
+              <span className="text-[#62C3CF]">a(m)=</span>
               <input
                 type="text"
                 value={quadAExpr}
                 onChange={(e) => setQuadAExpr(e.target.value)}
-                className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-orange-400 focus:outline-none"
+                className="w-24 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
                 spellCheck={false}
               />
             </label>
-            <label className="flex items-center gap-1 font-mono text-slate-300">
-              <span className="text-orange-300">b(m)=</span>
+            <label className="flex items-center gap-1 font-mono text-[#D5DAE2]">
+              <span className="text-[#62C3CF]">b(m)=</span>
               <input
                 type="text"
                 value={quadBExpr}
                 onChange={(e) => setQuadBExpr(e.target.value)}
-                className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-orange-400 focus:outline-none"
+                className="w-24 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
                 spellCheck={false}
               />
             </label>
-            <label className="flex items-center gap-1 font-mono text-slate-300">
-              <span className="text-orange-300">c(m)=</span>
+            <label className="flex items-center gap-1 font-mono text-[#D5DAE2]">
+              <span className="text-[#62C3CF]">c(m)=</span>
               <input
                 type="text"
                 value={quadCExpr}
                 onChange={(e) => setQuadCExpr(e.target.value)}
-                className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-orange-400 focus:outline-none"
+                className="w-24 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
                 spellCheck={false}
               />
             </label>
@@ -793,7 +976,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                 setQuadBExpr('-1');
                 setQuadCExpr('-2');
               }}
-              className="rounded border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-cyan-400/50 hover:text-white"
+              className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-[11px] text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7]"
             >
               f²−f−2=0
             </button>
@@ -804,7 +987,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                 setQuadBExpr('-2');
                 setQuadCExpr('m');
               }}
-              className="rounded border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-cyan-400/50 hover:text-white"
+              className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-[11px] text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7]"
             >
               f²−2f+m=0
             </button>
@@ -813,16 +996,16 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
 
         {/* Conditional parameter inputs (E–J) */}
         {(activeMeta.needsN || activeMeta.needsX0 || activeMeta.needsY0 || activeMeta.needsTangentMode) && (
-          <div className="flex flex-wrap items-center gap-3 rounded border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2 text-xs">
             {activeMeta.needsTangentMode && (
-              <div className="flex items-center gap-1 rounded border border-slate-800 bg-slate-950 p-0.5">
+              <div className="flex items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#15181D] p-0.5">
                 <button
                   type="button"
                   onClick={() => setTangentMode('at_x0')}
-                  className={`rounded px-2 py-1 text-[11px] font-medium ${
+                  className={`rounded-[6px] px-2 py-1 text-[11px] font-medium ${
                     tangentMode === 'at_x0'
-                      ? 'bg-orange-500/20 text-orange-200 border border-orange-500/40'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-[#1C7D8A]/20 text-[#62C3CF] border border-[#62C3CF]/40'
+                      : 'text-[#9BA3B0] hover:text-[#F2F4F7] border border-transparent'
                   }`}
                 >
                   {isEn ? 'At x₀' : 'Tại x₀'}
@@ -830,10 +1013,10 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                 <button
                   type="button"
                   onClick={() => setTangentMode('slope_m')}
-                  className={`rounded px-2 py-1 text-[11px] font-medium ${
+                  className={`rounded-[6px] px-2 py-1 text-[11px] font-medium ${
                     tangentMode === 'slope_m'
-                      ? 'bg-orange-500/20 text-orange-200 border border-orange-500/40'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-[#1C7D8A]/20 text-[#62C3CF] border border-[#62C3CF]/40'
+                      : 'text-[#9BA3B0] hover:text-[#F2F4F7] border border-transparent'
                   }`}
                 >
                   {isEn ? 'Slope m' : 'Hệ số góc m'}
@@ -841,8 +1024,8 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
               </div>
             )}
             {activeMeta.needsN && (
-              <label className="flex items-center gap-1.5 font-mono text-slate-300">
-                <span className="text-cyan-300">n =</span>
+              <label className="flex items-center gap-1.5 font-mono text-[#D5DAE2]">
+                <span className="text-[#62C3CF]">n =</span>
                 <input
                   type="number"
                   step="0.5"
@@ -851,13 +1034,13 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) setNVal(v);
                   }}
-                  className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                  className="w-20 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
                 />
               </label>
             )}
             {activeMeta.needsX0 && (!activeMeta.needsTangentMode || tangentMode === 'at_x0') && (
-              <label className="flex items-center gap-1.5 font-mono text-slate-300">
-                <span className="text-cyan-300">x₀ =</span>
+              <label className="flex items-center gap-1.5 font-mono text-[#D5DAE2]">
+                <span className="text-[#62C3CF]">x₀ =</span>
                 <input
                   type="number"
                   step="0.25"
@@ -866,13 +1049,13 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) setX0Val(v);
                   }}
-                  className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                  className="w-20 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
                 />
               </label>
             )}
             {activeMeta.needsY0 && (
-              <label className="flex items-center gap-1.5 font-mono text-slate-300">
-                <span className="text-cyan-300">y₀ =</span>
+              <label className="flex items-center gap-1.5 font-mono text-[#D5DAE2]">
+                <span className="text-[#62C3CF]">y₀ =</span>
                 <input
                   type="number"
                   step="0.5"
@@ -881,7 +1064,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                     const v = parseFloat(e.target.value);
                     if (!Number.isNaN(v)) setY0Val(v);
                   }}
-                  className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                  className="w-20 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
                 />
               </label>
             )}
@@ -889,14 +1072,14 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
         )}
 
         {activeMeta.needsH && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2">
-            <span className="font-mono text-xs text-cyan-300 whitespace-nowrap">h(x) =</span>
+          <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2">
+            <span className="font-mono text-xs text-[#62C3CF] whitespace-nowrap">h(x) =</span>
             <input
               type="text"
               value={hExprInput}
               onChange={(e) => setHExprInput(e.target.value)}
               placeholder="x"
-              className="min-w-[160px] flex-1 bg-slate-950 rounded border border-slate-700 px-2.5 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+              className="min-w-[160px] flex-1 bg-[#1C2027] rounded-[6px] border border-white/[0.08] px-2.5 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
               spellCheck={false}
             />
             <div className="flex flex-wrap gap-1">
@@ -905,7 +1088,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                   key={ex}
                   type="button"
                   onClick={() => setHExprInput(ex)}
-                  className="rounded border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-300 hover:border-cyan-400/50 hover:text-white"
+                  className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-[11px] text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7]"
                 >
                   {ex}
                 </button>
@@ -915,25 +1098,25 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
         )}
 
         {activeMeta.needsIsolateAB && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs">
-            <span className="text-slate-400">A(x) + m·B(x) = 0:</span>
-            <label className="flex items-center gap-1 font-mono text-slate-300">
-              <span className="text-cyan-300">A(x)=</span>
+          <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2 text-xs">
+            <span className="text-[#9BA3B0]">A(x) + m·B(x) = 0:</span>
+            <label className="flex items-center gap-1 font-mono text-[#D5DAE2]">
+              <span className="text-[#62C3CF]">A(x)=</span>
               <input
                 type="text"
                 value={isolateAExpr}
                 onChange={(e) => setIsolateAExpr(e.target.value)}
-                className="w-36 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                className="w-36 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
                 spellCheck={false}
               />
             </label>
-            <label className="flex items-center gap-1 font-mono text-slate-300">
-              <span className="text-orange-300">B(x)=</span>
+            <label className="flex items-center gap-1 font-mono text-[#D5DAE2]">
+              <span className="text-[#62C3CF]">B(x)=</span>
               <input
                 type="text"
                 value={isolateBExpr}
                 onChange={(e) => setIsolateBExpr(e.target.value)}
-                className="w-28 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-orange-400 focus:outline-none"
+                className="w-28 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] focus:border-[#62C3CF] focus:outline-none"
                 spellCheck={false}
               />
             </label>
@@ -941,36 +1124,73 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
         )}
 
         {(activeMeta.needsRootScope || activeMeta.needsIneq || activeMeta.needsInterval) && (
-          <div className="flex flex-wrap items-center gap-3 rounded border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-3 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-2 text-xs">
             {activeMeta.needsRootScope && (
-              <div className="flex flex-wrap items-center gap-1 rounded border border-slate-800 bg-slate-950 p-0.5">
-                {(
-                  [
-                    ['all', isEn ? 'All' : 'Toàn miền'],
-                    ['pos', isEn ? 'Positive (x>0)' : 'Dương (x>0)'],
-                    ['neg', isEn ? 'Negative (x<0)' : 'Âm (x<0)'],
-                    ['interval', '[a; b]'],
-                  ] as Array<[RootScope, string]>
-                ).map(([sc, lbl]) => (
-                  <button
-                    key={sc}
-                    type="button"
-                    onClick={() => setRootScope(sc)}
-                    className={`rounded px-2 py-1 text-[11px] font-medium ${
-                      rootScope === sc
-                        ? 'bg-orange-500/20 text-orange-200 border border-orange-500/40'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
+              <>
+                <div className="flex flex-wrap items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#15181D] p-0.5">
+                  {(
+                    [
+                      ['all', isEn ? 'All' : 'Toàn miền'],
+                      ['pos', isEn ? 'Positive' : 'Dương'],
+                      ['neg', isEn ? 'Negative' : 'Âm'],
+                      ['pos_neg_combo', isEn ? 'p pos + q neg' : 'p dương + q âm'],
+                      ['interval', 'Khoảng'],
+                    ] as Array<[RootScope, string]>
+                  ).map(([sc, lbl]) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => setRootScope(sc)}
+                      className={`rounded-[6px] px-2 py-1 text-[11px] font-medium ${
+                        rootScope === sc
+                          ? 'bg-[#1C7D8A]/20 text-[#62C3CF] border border-[#62C3CF]/40'
+                          : 'text-[#9BA3B0] hover:text-[#F2F4F7] border border-transparent'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+
+                {rootScope === 'pos_neg_combo' ? (
+                  <div className="flex items-center gap-2 font-mono text-[11px] text-[#D5DAE2]">
+                    <label className="flex items-center gap-1">
+                      <span className="text-[#5BB98C]">p =</span>
+                      <input type="number" min={0} step={1} value={comboPosCount} onChange={(e) => setComboPosCount(Math.max(0, Math.round(Number(e.target.value) || 0)))} className="w-14 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-1.5 py-0.5 font-mono text-xs text-[#F2F4F7]" />
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <span className="text-[#DC7B84]">q =</span>
+                      <input type="number" min={0} step={1} value={comboNegCount} onChange={(e) => setComboNegCount(Math.max(0, Math.round(Number(e.target.value) || 0)))} className="w-14 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-1.5 py-0.5 font-mono text-xs text-[#F2F4F7]" />
+                    </label>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <select
+                      value={rootComparator}
+                      onChange={(e) => setRootComparator(e.target.value as RootCountComparator)}
+                      className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 text-[#62C3CF] focus:border-[#62C3CF] focus:outline-none"
+                    >
+                      <option value="exact">{isEn ? 'Exactly k' : 'Đúng k'}</option>
+                      <option value="at_least">{isEn ? 'At least k' : 'Ít nhất k'}</option>
+                      <option value="at_most">{isEn ? 'At most k' : 'Nhiều nhất k'}</option>
+                    </select>
+                    <label className="flex items-center gap-1 font-mono text-[#D5DAE2]">
+                      <span className="text-[#62C3CF]">k =</span>
+                      <input type="number" min={0} step={1} value={rootTargetK} onChange={(e) => setRootTargetK(Math.max(0, Math.round(Number(e.target.value) || 0)))} className="w-14 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-1.5 py-0.5 font-mono text-xs text-[#F2F4F7]" />
+                    </label>
+                  </div>
+                )}
+
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[#D5DAE2] cursor-pointer">
+                  <input type="checkbox" checked={countMultiplicity} onChange={(e) => setCountMultiplicity(e.target.checked)} className="accent-[#62C3CF]" />
+                  <span>{isEn ? 'Count multiplicity' : 'Kể bội nghiệm'}</span>
+                </label>
+              </>
             )}
 
             {activeMeta.needsIneq && (
               <>
-                <div className="flex items-center gap-1 rounded border border-slate-800 bg-slate-950 p-0.5">
+                <div className="flex items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#15181D] p-0.5">
                   {(
                     [
                       ['forall', isEn ? '∀x (all)' : '∀x (mọi x)'],
@@ -981,10 +1201,10 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                       key={q}
                       type="button"
                       onClick={() => setIneqQuantifier(q)}
-                      className={`rounded px-2 py-1 text-[11px] font-medium ${
+                      className={`rounded-[6px] px-2 py-1 text-[11px] font-medium ${
                         ineqQuantifier === q
-                          ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                          : 'text-slate-400 hover:text-white'
+                          ? 'bg-[#1C7D8A]/20 text-[#62C3CF] border border-[#62C3CF]/40'
+                          : 'text-[#9BA3B0] hover:text-[#F2F4F7] border border-transparent'
                       }`}
                     >
                       {lbl}
@@ -994,20 +1214,57 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                 <select
                   value={ineqOp}
                   onChange={(e) => setIneqOp(e.target.value as IneqOp)}
-                  className="rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-orange-200 focus:border-orange-400 focus:outline-none"
+                  className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#62C3CF] focus:border-[#62C3CF] focus:outline-none"
                 >
-                  <option value=">=">f(x) ≥ m</option>
-                  <option value=">">f(x) &gt; m</option>
-                  <option value="<=">f(x) ≤ m</option>
-                  <option value="<">f(x) &lt; m</option>
+                  <option value=">=">{ineqRhsMode === 'g_of_m' ? 'f(x) ≥ g(m)' : 'f(x) ≥ m'}</option>
+                  <option value=">">{ineqRhsMode === 'g_of_m' ? 'f(x) > g(m)' : 'f(x) > m'}</option>
+                  <option value="<=">{ineqRhsMode === 'g_of_m' ? 'f(x) ≤ g(m)' : 'f(x) ≤ m'}</option>
+                  <option value="<">{ineqRhsMode === 'g_of_m' ? 'f(x) < g(m)' : 'f(x) < m'}</option>
                 </select>
+                <div className="flex items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#15181D] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setIneqRhsMode('m')}
+                    className={`rounded-[6px] px-2 py-0.5 ${ineqRhsMode === 'm' ? 'bg-[#1C7D8A]/20 text-[#62C3CF]' : 'text-[#9BA3B0]'}`}
+                  >
+                    VP: m
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIneqRhsMode('g_of_m')}
+                    className={`rounded-[6px] px-2 py-0.5 ${ineqRhsMode === 'g_of_m' ? 'bg-[#1C7D8A]/20 text-[#62C3CF]' : 'text-[#9BA3B0]'}`}
+                  >
+                    VP: g(m)
+                  </button>
+                </div>
+                {ineqRhsMode === 'g_of_m' && (
+                  <label className="flex items-center gap-1 font-mono text-[11px] text-[#D5DAE2]">
+                    <span className="text-[#62C3CF]">g(m)=</span>
+                    <input type="text" value={gExprInput} onChange={(e) => setGExprInput(e.target.value)} className="w-28 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-0.5 font-mono text-xs text-[#F2F4F7]" spellCheck={false} />
+                  </label>
+                )}
               </>
             )}
 
             {activeMeta.needsInterval && (!activeMeta.needsRootScope || rootScope === 'interval') && (
-              <div className="flex items-center gap-2 font-mono text-slate-300">
-                <label className="flex items-center gap-1">
-                  <span className="text-cyan-300">a =</span>
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[#D5DAE2]">
+                <button
+                  type="button"
+                  onClick={() => !intervalAInf && setIntervalAInclusive((v) => !v)}
+                  disabled={intervalAInf}
+                  className="rounded border border-white/[0.12] bg-[#1C2027] px-2 py-1 font-bold text-[#62C3CF] disabled:opacity-40"
+                  title={isEn ? 'Toggle left bracket' : 'Đổi ngoặc trái'}
+                >
+                  {intervalAInf ? '(' : intervalAInclusive ? '[' : '('}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIntervalAInf((v) => !v)}
+                  className={`rounded border px-1.5 py-1 text-[10.5px] ${intervalAInf ? 'border-[#62C3CF] bg-[#1C7D8A]/20 text-[#62C3CF]' : 'border-white/[0.08] bg-[#1C2027] text-[#9BA3B0]'}`}
+                >
+                  −∞
+                </button>
+                {!intervalAInf && (
                   <input
                     type="number"
                     step="0.5"
@@ -1016,11 +1273,11 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                       const v = parseFloat(e.target.value);
                       if (!Number.isNaN(v)) setIntervalA(v);
                     }}
-                    className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                    className="w-18 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
                   />
-                </label>
-                <label className="flex items-center gap-1">
-                  <span className="text-cyan-300">b =</span>
+                )}
+                <span className="text-[#788292]">;</span>
+                {!intervalBInf && (
                   <input
                     type="number"
                     step="0.5"
@@ -1029,9 +1286,25 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                       const v = parseFloat(e.target.value);
                       if (!Number.isNaN(v)) setIntervalB(v);
                     }}
-                    className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                    className="w-18 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
                   />
-                </label>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIntervalBInf((v) => !v)}
+                  className={`rounded border px-1.5 py-1 text-[10.5px] ${intervalBInf ? 'border-[#62C3CF] bg-[#1C7D8A]/20 text-[#62C3CF]' : 'border-white/[0.08] bg-[#1C2027] text-[#9BA3B0]'}`}
+                >
+                  +∞
+                </button>
+                <button
+                  type="button"
+                  onClick={() => !intervalBInf && setIntervalBInclusive((v) => !v)}
+                  disabled={intervalBInf}
+                  className="rounded border border-white/[0.12] bg-[#1C2027] px-2 py-1 font-bold text-[#62C3CF] disabled:opacity-40"
+                  title={isEn ? 'Toggle right bracket' : 'Đổi ngoặc phải'}
+                >
+                  {intervalBInf ? ')' : intervalBInclusive ? ']' : ')'}
+                </button>
               </div>
             )}
           </div>
@@ -1039,8 +1312,8 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
 
         {/* Slider & exact m numeric input */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-orange-400" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 text-xs text-[#D5DAE2] whitespace-nowrap">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#62C3CF]" aria-hidden="true" />
             <span className="font-mono">m =</span>
             <input
               type="number"
@@ -1055,7 +1328,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                   setSnappedLabel(null);
                 }
               }}
-              className="w-36 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-orange-200 tabular-nums focus:border-orange-400 focus:outline-none"
+              className="w-36 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 font-mono text-xs text-[#62C3CF] tabular-nums focus:border-[#62C3CF] focus:outline-none"
             />
           </div>
 
@@ -1070,37 +1343,47 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
               setMValueDec(null);
               setSnappedLabel(null);
             }}
-            className="flex-1 min-w-[160px] accent-orange-500 cursor-pointer"
+            className="flex-1 min-w-[160px] accent-[#62C3CF] cursor-pointer"
             aria-label={isEn ? 'Parameter m slider' : 'Thanh trượt tham số m'}
           />
 
-          <div className="font-mono text-xs text-slate-300 max-w-full truncate">
+          <div className="font-mono text-xs text-[#9BA3B0] max-w-full truncate">
             {snappedLabel ? `Snap: ${snappedLabel}` : ''}
           </div>
         </div>
 
-        {/* Domain, Range & quick threshold snap buttons */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-slate-400">
-            <span>
+        {/* Domain, Range & quick threshold snap buttons (short 6-digit display, click to view/copy 25 digits) */}
+        <div className="flex flex-wrap items-start justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[#9BA3B0] min-w-0">
+            <span className="break-words">
               {isEn ? 'Study domain:' : 'Miền xét:'}{' '}
-              <span className="text-cyan-200">{studyDomainBadge}</span>
+              <span className="text-[#D5DAE2]">{studyDomainBadge}</span>
             </span>
             {functionRangeBadge && (
-              <span>
+              <button
+                type="button"
+                onClick={() => setFullValPopup({ label: isEn ? 'Image range f(D)' : 'Tập giá trị f(D)', value: functionRangeBadge })}
+                className="text-left break-words hover:underline"
+                title={isEn ? 'Click to view/copy full precision' : 'Bấm để xem/chép đầy đủ'}
+              >
                 {isEn ? 'Range f(D):' : 'Tập giá trị:'}{' '}
-                <span className="text-emerald-200">{functionRangeBadge}</span>
+                <span className="text-[#5BB98C]">{formatShort6(functionRangeBadge)}</span>
+              </button>
+            )}
+            {caseId === 'I_ineq' && advResult.ineqConditionText && (
+              <span className="rounded border border-[#5BB98C]/40 bg-[#5BB98C]/10 px-1.5 py-0.5 text-[#5BB98C] font-semibold">
+                {advResult.ineqConditionText}
               </span>
             )}
           </div>
 
           {snapPointCases.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-slate-500 mr-1">{isEn ? 'Critical m:' : 'Mốc m:'}</span>
-              {snapPointCases.slice(0, 10).map((c) => {
+            <div className="flex flex-wrap items-center gap-1 min-w-0">
+              <span className="text-[#788292] mr-1">{isEn ? 'Critical m:' : 'Mốc m:'}</span>
+              {snapPointCases.map((c) => {
                 const active = isRowActive(c);
-                const fullLbl = c.displayValue ?? formatNumCompact(c.sampleM, locale);
-                const pillLbl = fullLbl.length > 12 ? fullLbl.slice(0, 11) + '…' : fullLbl;
+                const fullLbl = c.sampleMDec ?? c.displayValue ?? formatNumCompact(c.sampleM, locale);
+                const shortLbl = formatShort6(c.displayValue ?? String(c.sampleM));
                 return (
                   <button
                     key={c.id}
@@ -1108,16 +1391,17 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
                     onClick={() => {
                       setMValue(c.sampleM);
                       setMValueDec(c.sampleMDec ?? null);
-                      setSnappedLabel(fullLbl);
+                      setSnappedLabel(shortLbl);
+                      setFullValPopup({ label: c.label, value: fullLbl });
                     }}
-                    className={`rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                    className={`rounded-[6px] border px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
                       active
-                        ? 'border-orange-400 bg-orange-500/20 text-orange-200'
-                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-cyan-500/50 hover:text-white'
+                        ? 'border-[#62C3CF] bg-[#1C7D8A]/20 text-[#62C3CF]'
+                        : 'border-white/[0.08] bg-[#1C2027] text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7]'
                     }`}
-                    title={c.label}
+                    title={`${c.label} (${fullLbl})`}
                   >
-                    {pillLbl}
+                    {shortLbl}
                   </button>
                 );
               })}
@@ -1125,14 +1409,39 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
           )}
         </div>
 
+        {fullValPopup && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[#62C3CF]/35 bg-[#0E1013] px-3 py-1.5 font-mono text-[11px] text-[#D5DAE2]">
+            <span className="break-all">
+              <span className="text-[#62C3CF]">{fullValPopup.label}:</span> {fullValPopup.value}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(fullValPopup.value).catch(() => setManualCopyText(fullValPopup.value));
+                  } else {
+                    setManualCopyText(fullValPopup.value);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded border border-white/[0.1] bg-[#1C2027] px-1.5 py-0.5 text-[10.5px] text-[#62C3CF] hover:bg-[#232831]"
+              >
+                <Copy className="h-3 w-3" />
+                {isEn ? 'Copy 25 digits' : 'Chép 25 chữ số'}
+              </button>
+              <button type="button" onClick={() => setFullValPopup(null)} className="text-[#9BA3B0] hover:text-white px-1">×</button>
+            </div>
+          </div>
+        )}
+
         {/* Live equation, extra mathematical notes, warnings & unsupported notices */}
         <div className="space-y-1.5">
-          <div className="font-mono text-xs text-slate-200 break-words">
+          <div className="font-mono text-xs text-[#D5DAE2] break-words">
             {advResult.explanation}
           </div>
 
           {advResult.extraNotes && advResult.extraNotes.length > 0 && (
-            <ul className="space-y-0.5 rounded border border-slate-800 bg-slate-900/50 px-3 py-1.5 font-mono text-[11px] text-cyan-200">
+            <ul className="space-y-0.5 rounded-[6px] border border-white/[0.08] bg-[#0E1013] px-3 py-1.5 font-mono text-[11px] text-[#62C3CF]">
               {advResult.extraNotes.map((note, idx) => (
                 <li key={idx} className="break-all">
                   • {note}
@@ -1142,7 +1451,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
           )}
 
           {!advResult.supported && (
-            <div className="flex items-start gap-2 rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            <div className="flex items-start gap-2 rounded-[6px] border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs text-rose-300">
               <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 {advResult.unsupportedReason ??
@@ -1152,7 +1461,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
           )}
 
           {advResult.warning && (
-            <div className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+            <div className="flex items-start gap-2 rounded-[6px] border border-amber-500/30 bg-amber-950/20 px-3 py-1.5 text-xs text-[#E0B46A]">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
               <span>{advResult.warning}</span>
             </div>
@@ -1162,7 +1471,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
 
       {/* Transformed / Auxiliary Overlay Plot */}
       {advResult.supported && advResult.evalTransformed && (
-        <div className="px-4">
+        <div className="bg-white border-y border-white/[0.08]">
           <TransformedOverlayPlot
             evalOriginal={advResult.evalOriginal}
             evalTransformed={advResult.evalTransformed}
@@ -1173,86 +1482,119 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
             auxCurveLabel={advResult.auxCurveLabel}
             plotRootsAtOwnY={advResult.plotRootsAtOwnY}
             xRoots={advResult.xRoots}
-            theme={svgTheme}
+            asymptotes={model.asymptotes}
+            periodicMeta={periodicMeta}
+            theme="light"
             locale={locale}
           />
         </div>
       )}
 
-      {/* Collapsible 2-Stage / 25-digit Root or Extrema Trace */}
-      {advResult.supported && (advResult.stageT.length > 0 || advResult.xRoots.length > 0) && (
-        <div className="px-4">
-          <div className="rounded-md border border-slate-800 bg-slate-950/70 overflow-hidden">
+      {/* Collapsible Step-by-Step Solution with Copy LaTeX (§6.1) */}
+      {advResult.supported && advResult.stepsText && advResult.stepsText.length > 0 && (
+        <div className="bg-[#15181D]">
+          <div className="flex items-center justify-between px-4 py-2 hover:bg-[#232831]/60 transition-colors">
             <button
               type="button"
-              onClick={() => setTraceOpen((v) => !v)}
-              className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs font-medium text-slate-200 hover:bg-slate-900/60"
+              onClick={() => setStepsOpen((v) => !v)}
+              className="flex flex-1 items-center gap-2 text-left text-xs font-medium text-[#D5DAE2]"
             >
-              <span>
-                {isJCase
-                  ? isEn
-                    ? `Extrema locations (25 sig. digits · ${advResult.xRoots.length})`
-                    : `Vị trí các điểm cực trị (${advResult.xRoots.length} điểm)`
-                  : isEn
-                    ? `2-Stage Solution Trace (t → x, 25 sig. digits · ${advResult.xRoots.length} root${advResult.xRoots.length === 1 ? '' : 's'})`
-                    : `Chi tiết nghiệm (25 chữ số có nghĩa · ${advResult.xRoots.length} nghiệm)`}
-              </span>
-              {traceOpen ? <ChevronUp className="h-4 w-4 text-slate-400" /> : <ChevronDown className="h-4 w-4 text-slate-400" />}
+              <span>{isEn ? `Step-by-step solution (${advResult.stepsText.length} steps)` : `Lời giải từng bước (${advResult.stepsText.length} bước)`}</span>
+              {stepsOpen ? <ChevronUp className="h-4 w-4 text-[#9BA3B0]" /> : <ChevronDown className="h-4 w-4 text-[#9BA3B0]" />}
             </button>
-
-            {traceOpen && (
-              <div className="border-t border-slate-800 px-3.5 py-2.5 space-y-2 text-xs font-mono">
-                <div className="text-[11px] text-slate-400">
-                  {isEn
-                    ? 'Computed in 64-digit arithmetic, rounded from digit 26 to digit 25.'
-                    : 'Tính ở độ chính xác 64 chữ số, làm tròn từ chữ số thứ 26 lên chữ số thứ 25.'}
-                </div>
-                {advResult.stageT.length > 0 ? (
-                  advResult.stageT.map((st, idx) => (
-                    <div key={idx} className="rounded border border-slate-800 bg-slate-900/40 p-2 space-y-1">
-                      <div className="text-orange-300 break-all">
-                        {isEn ? 'Stage 1' : 'Tầng 1'} ({st.sourceLabel ?? `t${idx + 1}`}):{' '}
-                        <span className="text-orange-100">t = {st.tText25}</span>
-                      </div>
-                      {st.xRoots.length === 0 ? (
-                        <div className="text-slate-400 pl-2">
-                          {isEn ? 'Stage 2: no valid x in domain.' : 'Tầng 2: không có nghiệm x hợp lệ.'}
-                        </div>
-                      ) : (
-                        <ul className="space-y-0.5 pl-2 text-cyan-200">
-                          {st.xRoots.map((xr, j) => (
-                            <li key={j} className="break-all">
-                              x = {xr.isApprox ? '≈ ' : ''}
-                              {xr.xText25}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  ))
-                ) : (
-                  <ul className="space-y-0.5 pl-2 text-cyan-200">
-                    {advResult.xRoots.map((xr, j) => (
-                      <li key={j} className="break-all">
-                        x = {xr.isApprox ? '≈ ' : ''}
-                        {xr.xText25}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+            {advResult.stepsLatex && advResult.stepsLatex.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyLatexSteps}
+                className="inline-flex items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 text-[11px] text-[#62C3CF] hover:bg-[#232831]"
+              >
+                {copiedLatex ? <Check className="h-3 w-3 text-[#5BB98C]" /> : <Copy className="h-3 w-3" />}
+                {copiedLatex ? (isEn ? 'Copied LaTeX' : 'Đã chép LaTeX') : (isEn ? 'Copy LaTeX' : 'Chép LaTeX')}
+              </button>
             )}
           </div>
+          {stepsOpen && (
+            <ol className="border-t border-white/[0.08] bg-[#0E1013] px-6 py-2.5 list-decimal space-y-1 font-mono text-[11.5px] text-[#D5DAE2]">
+              {advResult.stepsText.map((st, idx) => (
+                <li key={idx} className="break-words">{st}</li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+
+      {/* Collapsible 2-Stage / 25-digit Root or Extrema Trace */}
+      {advResult.supported && (advResult.stageT.length > 0 || advResult.xRoots.length > 0) && (
+        <div className="bg-[#15181D]">
+          <button
+            type="button"
+            onClick={() => setTraceOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-2 text-left text-xs font-medium text-[#D5DAE2] transition-colors hover:bg-[#232831]/60"
+          >
+            <span>
+              {isJCase
+                ? isEn
+                  ? `Extrema locations (25 sig. digits · ${advResult.xRoots.length})`
+                  : `Vị trí các điểm cực trị (${advResult.xRoots.length} điểm)`
+                : isEn
+                  ? `2-Stage Solution Trace (t → x, 25 sig. digits · ${advResult.xRoots.length} root${advResult.xRoots.length === 1 ? '' : 's'})`
+                  : `Chi tiết nghiệm (25 chữ số có nghĩa · ${advResult.xRoots.length} nghiệm)`}
+            </span>
+            {traceOpen ? <ChevronUp className="h-4 w-4 text-[#9BA3B0]" /> : <ChevronDown className="h-4 w-4 text-[#9BA3B0]" />}
+          </button>
+
+          {traceOpen && (
+            <div className="border-t border-white/[0.08] bg-[#0E1013] px-4 py-2.5 space-y-2 text-xs font-mono">
+              <div className="text-[11px] text-[#788292]">
+                {isEn
+                  ? 'Computed in 64-digit arithmetic, rounded from digit 26 to digit 25.'
+                  : 'Tính ở độ chính xác 64 chữ số, làm tròn từ chữ số thứ 26 lên chữ số thứ 25.'}
+              </div>
+              {advResult.stageT.length > 0 ? (
+                advResult.stageT.map((st, idx) => (
+                  <div key={idx} className="rounded-[6px] border border-white/[0.08] bg-[#1C2027] p-2 space-y-1">
+                    <div className="text-[#62C3CF] break-all">
+                      {isEn ? 'Stage 1' : 'Tầng 1'} ({st.sourceLabel ?? `t${idx + 1}`}):{' '}
+                      <span className="text-[#F2F4F7] tabular-nums">t = {st.tText25}</span>
+                    </div>
+                    {st.xRoots.length === 0 ? (
+                      <div className="text-[#788292] pl-2">
+                        {isEn ? 'Stage 2: no valid x in domain.' : 'Tầng 2: không có nghiệm x hợp lệ.'}
+                      </div>
+                    ) : (
+                      <ul className="space-y-0.5 pl-2 text-[#D5DAE2] tabular-nums">
+                        {st.xRoots.map((xr, j) => (
+                          <li key={j} className="break-all">
+                            x = {xr.isApprox ? '≈ ' : ''}
+                            {xr.xText25}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <ul className="space-y-0.5 pl-2 text-[#D5DAE2] tabular-nums">
+                  {advResult.xRoots.map((xr, j) => (
+                    <li key={j} className="break-all">
+                      x = {xr.isApprox ? '≈ ' : ''}
+                      {xr.xText25}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {/* Interactive Draggable Variation-Table SVG (only for table-drag supported cases) */}
       {scene && legacyEvaluation && (
-        <div className="overflow-x-auto px-4">
+        <div className="overflow-x-auto bg-[#0E1013] px-4 py-3">
           <div className="relative mx-auto select-none" style={{ width: `${scene.width}px` }}>
             <div
-              className={`overflow-hidden rounded border [&_svg]:w-full [&_svg]:h-auto [&_svg]:block ${
-                svgTheme === 'dark' ? 'border-slate-800 bg-[#090d16]' : 'border-slate-200 bg-white'
+              className={`overflow-hidden rounded-[6px] border [&_svg]:w-full [&_svg]:h-auto [&_svg]:block ${
+                svgTheme === 'dark' ? 'border-white/[0.08] bg-[#0E1013]' : 'border-slate-200 bg-white'
               }`}
               dangerouslySetInnerHTML={{ __html: scene.baseSvgString }}
             />
@@ -1380,7 +1722,7 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
               )}
             </svg>
           </div>
-          <p className="mt-2 text-center text-[11px] text-slate-400">
+          <p className="mt-2 text-center text-[11px] text-[#788292]">
             {isEn
               ? 'Drag the dashed orange line vertically across the variation table or click any row below to jump to m.'
               : 'Kéo trực tiếp đường đứt nét màu cam lên/xuống trong BBT hoặc bấm vào một dòng bên dưới để nhảy tới giá trị m.'}
@@ -1389,183 +1731,229 @@ export function IntersectionOverlayLab({ model, svgTheme, locale }: Intersection
       )}
 
       {/* Parameter Discussion Table with "Exactly k roots" filter */}
-      <div className="px-4 pb-4">
-        <div className="rounded-md border border-slate-800 bg-slate-950/70 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/80 px-3.5 py-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-              <Compass className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-              <span>
-                {isJCase
+      <div className="bg-[#15181D]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#D5DAE2]">
+            <Compass className="h-3.5 w-3.5 text-[#62C3CF]" aria-hidden="true" />
+            <span>
+              {isJCase
+                ? isEn
+                  ? 'Parameter Discussion Table (m → extrema count)'
+                  : 'Bảng biện luận tham số (m → số cực trị)'
+                : caseId === 'I_ineq'
                   ? isEn
-                    ? 'Parameter Discussion Table (m → extrema count)'
-                    : 'Bảng biện luận tham số (m → số cực trị)'
-                  : caseId === 'I_ineq'
-                    ? isEn
-                      ? 'Inequality Truth Table (by m)'
-                      : 'Bảng xét điều kiện bất phương trình theo m'
-                    : isEn
-                      ? 'Parameter Discussion Table (m → root count)'
-                      : 'Bảng biện luận tham số (m → số nghiệm)'}
-              </span>
-            </div>
+                    ? 'Inequality Truth Table (by m)'
+                    : 'Bảng xét điều kiện bất phương trình theo m'
+                  : isEn
+                    ? 'Parameter Discussion Table (m → root count)'
+                    : 'Bảng biện luận tham số (m → số nghiệm)'}
+            </span>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {caseId !== 'I_ineq' && (
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
-                  <span>{isEn ? 'Exactly k =' : 'Đúng k ='}</span>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={exactKFilter}
-                    onChange={(e) => setExactKFilter(e.target.value)}
-                    placeholder={isEn ? 'All' : 'Tất cả'}
-                    className="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-white focus:border-cyan-400 focus:outline-none"
-                  />
-                </label>
-              )}
+          <div className="flex flex-wrap items-center gap-2">
+            {caseId !== 'I_ineq' && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#9BA3B0]">
+                <span>{isEn ? 'Exactly k =' : 'Đúng k ='}</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={exactKFilter}
+                  onChange={(e) => setExactKFilter(e.target.value)}
+                  placeholder={isEn ? 'All' : 'Tất cả'}
+                  className="w-16 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-1.5 py-0.5 font-mono text-[11px] text-[#F2F4F7] tabular-nums focus:border-[#62C3CF] focus:outline-none"
+                />
+              </label>
+            )}
 
-              {exactKFilter && (
-                <button
-                  type="button"
-                  onClick={() => setExactKFilter('')}
-                  className="text-[11px] text-slate-400 hover:text-white"
-                >
-                  {isEn ? 'Clear' : 'Xóa'}
-                </button>
-              )}
-
+            {exactKFilter && (
               <button
                 type="button"
-                onClick={handleCopyDiscussion}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-300 hover:border-cyan-500/40 hover:text-white whitespace-nowrap"
+                onClick={() => setExactKFilter('')}
+                className="text-[11px] text-[#9BA3B0] hover:text-[#F2F4F7]"
               >
-                {copiedTable ? (
-                  <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                {isEn ? 'Clear' : 'Xóa'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIntMEnabled((v) => !v)}
+              className={`rounded-[6px] border px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
+                intMEnabled
+                  ? 'border-[#62C3CF]/50 bg-[#1C7D8A]/20 text-[#62C3CF]'
+                  : 'border-white/[0.08] bg-[#1C2027] text-[#D5DAE2] hover:border-[#62C3CF]/40'
+              }`}
+            >
+              {isEn ? 'Count integer m' : 'Đếm m ∈ ℤ'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyDiscussion}
+              className="inline-flex items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2 py-1 text-[11px] font-medium text-[#D5DAE2] hover:border-[#62C3CF]/50 hover:text-[#F2F4F7] whitespace-nowrap"
+            >
+              {copiedTable ? (
+                <Check className="h-3 w-3 text-[#5BB98C]" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3 w-3 text-[#9BA3B0]" aria-hidden="true" />
+              )}
+              {copiedTable ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
+            </button>
+          </div>
+        </div>
+
+        {intMEnabled && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0E1013] px-4 py-2 text-[11.5px] font-mono">
+            <div className="flex flex-wrap items-center gap-2 text-[#D5DAE2]">
+              <span>m ∈ ℤ ∩ [</span>
+              <input
+                type="number"
+                step={1}
+                value={intMAlpha}
+                onChange={(e) => setIntMAlpha(Math.round(Number(e.target.value) || 0))}
+                className="w-16 rounded border border-white/[0.08] bg-[#1C2027] px-1.5 py-0.5 text-center text-[#F2F4F7]"
+              />
+              <span>;</span>
+              <input
+                type="number"
+                step={1}
+                value={intMBeta}
+                onChange={(e) => setIntMBeta(Math.round(Number(e.target.value) || 0))}
+                className="w-16 rounded border border-white/[0.08] bg-[#1C2027] px-1.5 py-0.5 text-center text-[#F2F4F7]"
+              />
+              <span>]</span>
+            </div>
+            {integerMStats && (
+              <div className="flex flex-wrap items-center gap-3 text-[#62C3CF]">
+                <span>{isEn ? `Count: ${integerMStats.count}` : `Số giá trị: ${integerMStats.count}`}</span>
+                <span>{isEn ? `Sum: ${integerMStats.sum}` : `Tổng: ${integerMStats.sum}`}</span>
+                {integerMStats.values.length > 0 && integerMStats.values.length <= 20 && (
+                  <span className="text-[#9BA3B0]">({integerMStats.values.join(', ')})</span>
                 )}
-                {copiedTable ? (isEn ? 'Copied' : 'Đã chép') : isEn ? 'Copy' : 'Sao chép'}
+                {integerMStats.truncated && (
+                  <span className="text-[#E0B46A]">{isEn ? '(capped at 2000)' : '(giới hạn 2000 mốc)'}</span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {manualCopyText && (
+          <div className="border-b border-white/[0.08] bg-[#0E1013] p-2.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-[#E0B46A]">
+              <span>
+                {isEn
+                  ? 'Clipboard blocked — select and copy manually:'
+                  : 'Trình duyệt chặn clipboard — hãy bôi đen để sao chép thủ công:'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setManualCopyText(null)}
+                className="text-[#9BA3B0] hover:text-[#F2F4F7]"
+              >
+                ×
               </button>
             </div>
+            <textarea
+              readOnly
+              value={manualCopyText}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full h-24 rounded-[6px] border border-white/[0.08] bg-[#1C2027] p-2 font-mono text-[11px] text-[#D5DAE2] focus:outline-none"
+            />
           </div>
+        )}
 
-          {manualCopyText && (
-            <div className="border-b border-slate-800 bg-slate-900/60 p-2.5 space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-amber-300">
-                <span>
-                  {isEn
-                    ? 'Clipboard blocked — select and copy manually:'
-                    : 'Trình duyệt chặn clipboard — hãy bôi đen để sao chép thủ công:'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setManualCopyText(null)}
-                  className="text-slate-400 hover:text-white"
-                >
-                  ×
-                </button>
-              </div>
-              <textarea
-                readOnly
-                value={manualCopyText}
-                onFocus={(e) => e.currentTarget.select()}
-                className="w-full h-24 rounded border border-slate-700 bg-slate-950 p-2 font-mono text-[11px] text-slate-200 focus:outline-none"
-              />
-            </div>
-          )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 text-[11px] text-slate-400 bg-slate-900/40">
-                <tr>
-                  <th className="px-3.5 py-2 font-medium">
-                    {isEn ? 'Parameter condition' : 'Điều kiện tham số m'}
-                  </th>
-                  <th className="px-3.5 py-2 font-medium">
-                    {caseId === 'I_ineq'
+        <div className="overflow-x-auto bg-[#0E1013]">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-white/[0.08] text-[11px] text-[#9BA3B0] bg-[#15181D]">
+              <tr>
+                <th className="px-4 py-2 font-medium">
+                  {isEn ? 'Parameter condition' : 'Điều kiện tham số m'}
+                </th>
+                <th className="px-4 py-2 font-medium">
+                  {caseId === 'I_ineq'
+                    ? isEn
+                      ? 'Result'
+                      : 'Kết quả'
+                    : isJCase
                       ? isEn
-                        ? 'Result'
-                        : 'Kết quả'
-                      : isJCase
-                        ? isEn
-                          ? 'Extrema'
-                          : 'Số cực trị'
-                        : isEn
-                          ? 'Root count'
-                          : 'Số nghiệm'}
-                  </th>
-                  <th className="px-3.5 py-2 font-medium">
-                    {isEn ? 'Details' : 'Kết luận'}
-                  </th>
+                        ? 'Extrema'
+                        : 'Số cực trị'
+                      : isEn
+                        ? 'Root count'
+                        : 'Số nghiệm'}
+                </th>
+                <th className="px-4 py-2 font-medium">
+                  {isEn ? 'Details' : 'Kết luận'}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.08]">
+              {discussionRows.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="px-4 py-3 text-center text-[#9BA3B0]">
+                    {advResult.supported
+                      ? isEn
+                        ? 'No threshold intervals available.'
+                        : 'Chưa có bảng biện luận cho cấu hình này.'
+                      : isEn
+                        ? 'Unsupported case.'
+                        : 'Chưa hỗ trợ.'}
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {discussionRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="px-3.5 py-3 text-center text-slate-400">
-                      {advResult.supported
-                        ? isEn
-                          ? 'No threshold intervals available.'
-                          : 'Chưa có bảng biện luận cho cấu hình này.'
-                        : isEn
-                          ? 'Unsupported case.'
-                          : 'Chưa hỗ trợ.'}
-                    </td>
-                  </tr>
-                ) : (
-                  discussionRows.map((c) => {
-                    const active = isRowActive(c);
-                    const matchesK = kFilterParsed !== null && c.rootCount === kFilterParsed;
-                    const dimmed = kFilterParsed !== null && !matchesK;
-                    return (
-                      <tr
-                        key={c.id}
-                        onClick={() => {
-                          setMValue(c.sampleM);
-                          setMValueDec(c.sampleMDec ?? null);
-                          setSnappedLabel(
-                            c.type === 'point'
-                              ? (c.displayValue ?? formatNumCompact(c.sampleM, locale))
-                              : null
-                          );
-                        }}
-                        className={`cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-orange-500/15 text-orange-100'
-                            : matchesK
-                              ? 'bg-emerald-500/15 text-emerald-100'
-                              : dimmed
-                                ? 'opacity-40 text-slate-400 hover:opacity-80'
-                                : 'text-slate-300 hover:bg-slate-900/70'
-                        }`}
-                      >
-                        <td className="px-3.5 py-2 font-mono break-all sm:whitespace-nowrap">{c.label}</td>
-                        <td className="px-3.5 py-2 font-mono font-semibold tabular-nums whitespace-nowrap">
-                          {caseId === 'I_ineq'
-                            ? c.rootCount === 1
+              ) : (
+                discussionRows.map((c) => {
+                  const active = isRowActive(c);
+                  const matchesK = kFilterParsed !== null && c.rootCount === kFilterParsed;
+                  const dimmed = kFilterParsed !== null && !matchesK;
+                  return (
+                    <tr
+                      key={c.id}
+                      onClick={() => {
+                        setMValue(c.sampleM);
+                        setMValueDec(c.sampleMDec ?? null);
+                        setSnappedLabel(
+                          c.type === 'point'
+                            ? (c.displayValue ?? formatNumCompact(c.sampleM, locale))
+                            : null
+                        );
+                      }}
+                      className={`cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#1C7D8A]/20 text-[#62C3CF]'
+                          : matchesK
+                            ? 'bg-[#5BB98C]/15 text-[#5BB98C]'
+                            : dimmed
+                              ? 'opacity-40 text-[#788292] hover:opacity-80'
+                              : 'text-[#D5DAE2] hover:bg-[#1C2027]'
+                      }`}
+                    >
+                      <td className="px-4 py-2 font-mono tabular-nums break-all sm:whitespace-nowrap">{c.label}</td>
+                      <td className="px-4 py-2 font-mono font-semibold tabular-nums whitespace-nowrap">
+                        {caseId === 'I_ineq'
+                          ? c.rootCount === 1
+                            ? isEn
+                              ? 'TRUE'
+                              : 'ĐÚNG'
+                            : isEn
+                              ? 'FALSE'
+                              : 'SAI'
+                          : c.rootCount === 'Inf'
+                            ? '∞'
+                            : c.rootCount === 'Unsupported'
                               ? isEn
-                                ? 'TRUE'
-                                : 'ĐÚNG'
-                              : isEn
-                                ? 'FALSE'
-                                : 'SAI'
-                            : c.rootCount === 'Inf'
-                              ? '∞'
-                              : c.rootCount === 'Unsupported'
-                                ? isEn
-                                  ? 'Unsupported'
-                                  : 'Chưa hỗ trợ'
-                                : c.rootCount}
-                        </td>
-                        <td className="px-3.5 py-2 text-slate-300">{c.summaryText}</td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                                ? 'Unsupported'
+                                : 'Chưa hỗ trợ'
+                              : c.rootCount}
+                      </td>
+                      <td className={`px-4 py-2 ${active ? 'text-[#D5DAE2]' : 'text-[#9BA3B0]'}`}>{c.summaryText}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

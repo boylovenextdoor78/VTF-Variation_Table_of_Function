@@ -6,7 +6,8 @@ import {
   PointClassificationType,
 } from '../../../engine/types';
 import { compileEngineAstFloat64 } from './expression';
-import { BigDValue, evalEngineAstDecimal } from './highPrecision';
+import { BigD, BigDValue, evalEngineAstDecimal, isBigDFiniteReasonable } from './highPrecision';
+import { astContainsTrig, detectPeriodicTrigMeta, formatSmartCoord, PeriodicAsymptoteRule } from './periodicTrig';
 
 export interface FrozenDomainSpan {
   readonly left: number;
@@ -41,8 +42,19 @@ export interface FrozenGraphMarker {
   readonly y: number;
   readonly xDecimal?: string;
   readonly yDecimal?: string;
+  readonly xExactUnicode?: string;
+  readonly yExactUnicode?: string;
+  readonly isExact?: boolean;
   readonly label: string;
   readonly detail: string;
+}
+
+function cleanExactUnicode(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const s = raw.trim();
+  if (!s || s.includes('≈')) return undefined;
+  if (/^[xy][₀-₉0-9]+$/i.test(s)) return undefined;
+  return s;
 }
 
 export interface FrozenGraphModel {
@@ -51,7 +63,10 @@ export interface FrozenGraphModel {
   readonly formulaLatex: string;
   readonly studyRangeLabel: string;
   readonly isPeriodic: boolean;
+  readonly isTruePeriodicTrig: boolean;
+  readonly hasTrig: boolean;
   readonly periodNumeric?: number;
+  readonly periodicAsymptotes: readonly PeriodicAsymptoteRule[];
   readonly domainSpans: readonly FrozenDomainSpan[];
   readonly evalY: ((x: number) => number) | null;
   readonly evalYDecimal: ((x: BigDValue) => BigDValue | null) | null;
@@ -119,7 +134,13 @@ function detectNumericInflections(
     for (let i = 1; i <= steps && out.length < 12; i++) {
       const x = lo + i * dx;
       const v = evalF2(x);
-      if (Number.isFinite(prevV) && Number.isFinite(v) && prevV * v < 0) {
+      let rx: number | null = null;
+      if (Number.isFinite(v) && Math.abs(v) < 1e-9 && i < steps) {
+        const nextV = evalF2(lo + (i + 1) * dx);
+        if (Number.isFinite(prevV) && Number.isFinite(nextV) && prevV * nextV < 0) {
+          rx = Math.abs(x) < 1e-9 ? 0 : x;
+        }
+      } else if (Number.isFinite(prevV) && Number.isFinite(v) && prevV * v < 0) {
         let a = prevX;
         let b = x;
         let va = prevV;
@@ -130,18 +151,24 @@ function detectNumericInflections(
           if (va * vm <= 0) b = mid;
           else { a = mid; va = vm; }
         }
-        const rx = 0.5 * (a + b);
-        const ry = evalF(rx);
+        rx = 0.5 * (a + b);
+        if (Math.abs(rx) < 1e-9) rx = 0;
+      }
+      if (rx !== null) {
+        const ryRaw = evalF(rx);
+        const ry = Math.abs(ryRaw) < 1e-9 ? 0 : ryRaw;
         if (
           Number.isFinite(ry) &&
-          existingXs.every((ex) => Math.abs(ex - rx) > 1e-3) &&
-          out.every((m) => Math.abs(m.x - rx) > 1e-3)
+          existingXs.every((ex) => Math.abs(ex - rx!) > 1e-3) &&
+          out.every((m) => Math.abs(m.x - rx!) > 1e-3)
         ) {
           out.push({
             id: `inflect_${out.length}`,
             kind: 'inflection_numeric',
             x: rx,
             y: ry,
+            xDecimal: rx === 0 ? '0' : undefined,
+            yDecimal: ry === 0 ? '0' : undefined,
             label: `I(${Number(rx.toFixed(2))}, ${Number(ry.toFixed(2))})`,
             detail: `Approx. inflection f''(${rx.toFixed(4)}) ≈ 0`,
           });
@@ -154,11 +181,11 @@ function detectNumericInflections(
   return out;
 }
 
-function classifyPointMarker(types: PointClassificationType[]): GraphMarkerKind | null {
+function classifyPointMarker(types: PointClassificationType[], excludeInflection: boolean): GraphMarkerKind | null {
   if (types.includes('local_max')) return 'local_max';
   if (types.includes('local_min')) return 'local_min';
   if (types.includes('discontinuity_removable')) return 'removable_hole';
-  if (types.includes('inflection')) return 'inflection_numeric';
+  if (!excludeInflection && types.includes('inflection')) return 'inflection_numeric';
   return null;
 }
 
@@ -167,22 +194,45 @@ function classifyPointMarker(types: PointClassificationType[]): GraphMarkerKind 
  * allowed to inspect MathematicalDataModel. Returns a deeply frozen snapshot.
  */
 export function adaptVariationModelForGraph(model: MathematicalDataModel): FrozenGraphModel {
-  const spans: FrozenDomainSpan[] = model.effectiveDomainIntervals.map((iv: DomainInterval) => ({
-    left: iv.left.numeric,
-    right: iv.right.numeric,
-    leftInclusive: iv.left.inclusive,
-    rightInclusive: iv.right.inclusive,
-    isSinglePoint: Boolean(iv.isSinglePoint),
-  }));
+  const hasTrig = astContainsTrig(model.ast);
+  const periodicMeta = detectPeriodicTrigMeta(model.ast, model.periodicity);
+
+  const naturalIntervals =
+    model.naturalDomainDescription?.intervals && model.naturalDomainDescription.intervals.length > 0
+      ? model.naturalDomainDescription.intervals
+      : model.effectiveDomainIntervals;
+
+  let spans: FrozenDomainSpan[];
+  if (periodicMeta.isTruePeriodicTrig) {
+    // True periodic trig functions plot across the entire visible x-axis;
+    // discrete poles (tan, cot, sec, csc) and NaN regions (sqrt(sin(x))) are split naturally by the sampler.
+    spans = [
+      {
+        left: -Infinity,
+        right: Infinity,
+        leftInclusive: false,
+        rightInclusive: false,
+        isSinglePoint: false,
+      },
+    ];
+  } else {
+    spans = naturalIntervals.map((iv: DomainInterval) => ({
+      left: iv.left.numeric,
+      right: iv.right.numeric,
+      leftInclusive: iv.left.inclusive,
+      rightInclusive: iv.right.inclusive,
+      isSinglePoint: Boolean(iv.isSinglePoint),
+    }));
+  }
 
   const rawEval = model.ast ? compileEngineAstFloat64(model.ast) : null;
   const evalY =
-    rawEval && spans.length > 0
+    rawEval && !periodicMeta.isTruePeriodicTrig && spans.length > 0
       ? (x: number) => (isInDomainSpans(x, spans) ? rawEval(x) : NaN)
       : rawEval;
   const astForDec = model.ast ?? null;
   const evalYDecimal =
-    astForDec && spans.length > 0
+    astForDec && !periodicMeta.isTruePeriodicTrig && spans.length > 0
       ? (x: BigDValue) => (isInDomainSpans(x.toNumber(), spans) ? evalEngineAstDecimal(astForDec, x) : null)
       : astForDec
         ? (x: BigDValue) => evalEngineAstDecimal(astForDec, x)
@@ -209,7 +259,7 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
 
   for (const pt of model.criticalPoints) {
     if (pt.isInfinity || !Number.isFinite(pt.xNumeric)) continue;
-    const kind = classifyPointMarker(pt.pointTypes);
+    const kind = classifyPointMarker(pt.pointTypes, hasTrig);
     if (kind === 'removable_hole') {
       const yHole =
         pt.leftLimit?.kind === 'finite' && typeof pt.leftLimit.numeric === 'number'
@@ -218,6 +268,7 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
             ? pt.rightLimit.numeric
             : NaN;
       if (Number.isFinite(yHole)) {
+        const xExactU = cleanExactUnicode(pt.xExact?.unicode);
         pushUniqueMarker({
           id: `hole_${pt.id}`,
           kind: 'removable_hole',
@@ -225,6 +276,8 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
           y: yHole,
           xDecimal: pt.xDecimal,
           yDecimal: pt.leftLimit?.kind === 'finite' ? pt.leftLimit.decimalStr : pt.rightLimit?.kind === 'finite' ? pt.rightLimit.decimalStr : undefined,
+          xExactUnicode: xExactU,
+          isExact: false,
           label: `(${pt.alias ?? pt.xDecimal})`,
           detail: `${pt.xExact?.unicode ?? pt.xDecimal}`,
         });
@@ -233,8 +286,11 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
     }
 
     if (kind && pt.fExists && pt.fValue && Number.isFinite(pt.fValue.numeric)) {
-      const xTxt = pt.alias ?? pt.xExact?.unicode ?? pt.xDecimal;
-      const yTxt = pt.yAlias ?? pt.fValue.exact?.unicode ?? pt.fValue.decimalStr;
+      const preferPi = periodicMeta.isTruePeriodicTrig;
+      const xExactU = cleanExactUnicode(pt.xExact?.unicode);
+      const yExactU = cleanExactUnicode(pt.fValue.exact?.unicode);
+      const xCoordStr = xExactU ?? formatSmartCoord(pt.xNumeric, preferPi, 3);
+      const yCoordStr = yExactU ?? formatSmartCoord(pt.fValue.numeric, false, 3);
       pushUniqueMarker({
         id: `crit_${pt.id}`,
         kind,
@@ -242,7 +298,10 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
         y: pt.fValue.numeric,
         xDecimal: pt.xDecimal,
         yDecimal: pt.fValue.decimalStr,
-        label: `(${xTxt}; ${yTxt})`,
+        xExactUnicode: xExactU,
+        yExactUnicode: yExactU,
+        isExact: Boolean(xExactU && yExactU),
+        label: `(${xCoordStr}; ${yCoordStr})`,
         detail: `x = ${pt.xExact?.unicode ?? pt.xDecimal}, y = ${pt.fValue.exact?.unicode ?? pt.fValue.decimalStr}`,
       });
     } else if (pt.pointTypes.includes('study_boundary') && !pt.pointTypes.includes('discontinuity_vertical_asymptote')) {
@@ -261,6 +320,8 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
             ? pt.rightLimit.decimalStr
             : undefined;
       if (Number.isFinite(yVal)) {
+        const xExactU = cleanExactUnicode(pt.xExact?.unicode);
+        const yExactU = pt.fExists && pt.fValue ? cleanExactUnicode(pt.fValue.exact?.unicode) : undefined;
         pushUniqueMarker({
           id: `bnd_${pt.id}`,
           kind: pt.fExists ? 'endpoint_closed' : 'endpoint_open',
@@ -268,6 +329,9 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
           y: yVal,
           xDecimal: pt.xDecimal,
           yDecimal: yDecStr,
+          xExactUnicode: xExactU,
+          yExactUnicode: yExactU,
+          isExact: Boolean(xExactU && yExactU),
           label: `(${pt.xExact?.unicode ?? pt.xDecimal})`,
           detail: `Boundary x = ${pt.xExact?.unicode ?? pt.xDecimal}`,
         });
@@ -279,6 +343,8 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
   if (evalY && model.functionZeroSolution?.roots) {
     for (const r of model.functionZeroSolution.roots) {
       if (!Number.isFinite(r.xNumeric)) continue;
+      const xExactU = cleanExactUnicode(r.xExact?.unicode);
+      const xCoordStr = xExactU ?? formatSmartCoord(r.xNumeric, periodicMeta.isTruePeriodicTrig, 3);
       pushUniqueMarker({
         id: `root_${r.id}`,
         kind: 'x_intercept',
@@ -286,7 +352,10 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
         y: 0,
         xDecimal: r.xDecimal,
         yDecimal: '0',
-        label: r.xExact?.unicode ?? r.xDecimal,
+        xExactUnicode: xExactU,
+        yExactUnicode: '0',
+        isExact: Boolean(xExactU),
+        label: `(${xCoordStr}; 0)`,
         detail: `f(x) = 0 at x = ${r.xExact?.unicode ?? r.xDecimal}`,
       });
     }
@@ -296,27 +365,50 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
   if (evalY && isInDomainSpans(0, spans)) {
     const y0 = evalY(0);
     if (Number.isFinite(y0)) {
+      let y0DecStr: string | undefined;
+      if (evalYDecimal) {
+        try {
+          const yd = evalYDecimal(new BigD(0));
+          if (isBigDFiniteReasonable(yd)) {
+            y0DecStr = yd.isZero() ? '0' : yd.toString();
+          }
+        } catch {
+          y0DecStr = undefined;
+        }
+      }
+      const isExactIntY = Number.isInteger(y0) && (!y0DecStr || Number(y0DecStr) === y0);
       pushUniqueMarker({
         id: 'y_intercept_0',
         kind: 'y_intercept',
         x: 0,
         y: y0,
         xDecimal: '0',
+        yDecimal: y0DecStr,
+        xExactUnicode: '0',
+        yExactUnicode: isExactIntY ? String(y0) : undefined,
+        isExact: isExactIntY,
         label: `(0; ${Number(y0.toFixed(3))})`,
-        detail: `f(0) = ${Number(y0.toFixed(6))}`,
+        detail: `f(0) = ${y0DecStr ?? Number(y0.toFixed(6))}`,
       });
     }
   }
 
-  // Numerical inflection points (clearly tagged as numeric)
-  if (evalY && model.secondDerivative?.ast) {
+  // Numerical inflection points (clearly tagged as numeric; completely disabled for trig ASTs)
+  if (!hasTrig && evalY && model.secondDerivative?.ast) {
+    const existingInflectXs = markers
+      .filter((m) => m.kind === 'inflection_numeric')
+      .map((m) => m.x);
     const inflects = detectNumericInflections(
       model.secondDerivative.ast,
       evalY,
       spans,
-      markers.map((m) => m.x)
+      existingInflectXs
     );
-    for (const inf of inflects) pushUniqueMarker(inf);
+    for (const inf of inflects) {
+      if (!Number.isFinite(inf.x) || !Number.isFinite(inf.y)) continue;
+      if (markers.some((m) => m.kind === 'inflection_numeric' && Math.abs(m.x - inf.x) < 1e-4)) continue;
+      markers.push(inf);
+    }
   }
 
   return deepFreeze<FrozenGraphModel>({
@@ -324,8 +416,11 @@ export function adaptVariationModelForGraph(model: MathematicalDataModel): Froze
     formulaUnicode: model.unicodeFormula || model.originalInput,
     formulaLatex: model.latexFormula || model.originalInput,
     studyRangeLabel: model.effectiveRangeLabel,
-    isPeriodic: model.periodicity.isPeriodic,
-    periodNumeric: model.periodicity.periodNumeric,
+    isPeriodic: model.periodicity.isPeriodic || periodicMeta.isTruePeriodicTrig,
+    isTruePeriodicTrig: periodicMeta.isTruePeriodicTrig,
+    hasTrig,
+    periodNumeric: periodicMeta.periodNumeric ?? model.periodicity.periodNumeric,
+    periodicAsymptotes: periodicMeta.asymptotes,
     domainSpans: spans,
     evalY,
     evalYDecimal,

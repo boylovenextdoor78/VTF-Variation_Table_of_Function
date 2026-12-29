@@ -1,6 +1,6 @@
 import { ResolvedLocale } from '../../../i18n';
 import { FrozenDomainSpan, FrozenGraphModel } from './analysisAdapter';
-import { evalStudioAst, ParsedStudioExpr } from './expression';
+import { evalStudioAst, ParsedStudioExpr, studioAstContainsTrig } from './expression';
 import {
   BigD,
   BigDValue,
@@ -46,7 +46,7 @@ export interface PlotPointItem {
 export interface IntersectionPairNotice {
   curveIds: [string, string];
   curveLabels: [string, string];
-  status: 'infinite_coincident' | 'unsupported';
+  status: 'infinite_coincident' | 'infinite_periodic' | 'unsupported';
   message: string;
 }
 
@@ -57,11 +57,21 @@ export interface GraphAnalysisOverlay {
   outsideViewportCount: number;
 }
 
+export interface ScanRange {
+  lo: number;
+  hi: number;
+}
+
 const MATH_SCAN_WIDE_LO = -40;
 const MATH_SCAN_WIDE_HI = 40;
 const MATH_SCAN_CORE_LO = -12;
 const MATH_SCAN_CORE_HI = 12;
 const PHI_INV = (Math.sqrt(5) - 1) / 2;
+const TRIG_FUNCS = new Set(['sin', 'cos', 'tan', 'tg', 'cot', 'cotg', 'ctg', 'sec', 'csc', 'cosec']);
+const PERIODIC_REFINE_THRESHOLD = 14;
+const PERIODIC_IX_FAST_THRESHOLD = 6;
+const PERIODIC_MAX_SPECIAL_PTS = 24;
+const PERIODIC_MAX_IX_PTS = 16;
 
 const SNAP_ZERO = (n: number): number => (Math.abs(n) < 1e-11 ? 0 : n);
 
@@ -80,10 +90,40 @@ export function formatDecimalCompact(n: number, maxDecimals = 4): string {
   return Number(clean.toFixed(maxDecimals)).toString().replace('-', '−');
 }
 
+const PLAIN_DECIMAL_RE = /^[−-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+function isRoundedDecimalDiff(exactTxt: string | undefined, approxTxt: string): boolean {
+  if (!exactTxt) return true;
+  const eNorm = exactTxt.trim().replace(/−/g, '-');
+  const aNorm = approxTxt.trim().replace(/−/g, '-');
+  if (eNorm === aNorm) return false;
+  return PLAIN_DECIMAL_RE.test(eNorm);
+}
+
+/**
+ * Always copies full high-precision (25 sig. digit) numeric coordinates in ASCII format
+ * so users never accidentally copy rounded 3-decimal display labels like (-0.678; -0.734).
+ */
 export function formatCopyPair(pt: PlotPointItem): string {
   const toAscii = (s: string) => s.replace(/−/g, '-');
-  const xTxt = pt.xExactText && !pt.isApprox ? pt.xExactText : toAscii(pt.xApproxText);
-  const yTxt = pt.yExactText && !pt.isApprox ? pt.yExactText : toAscii(pt.yApproxText);
+  return `(${toAscii(pt.xApproxText)}; ${toAscii(pt.yApproxText)})`;
+}
+
+/**
+ * Returns a copyable exact symbolic pair only when at least one coordinate has a genuine
+ * non-decimal symbolic form (e.g. π/2, √2) that differs from its decimal expansion.
+ */
+export function formatExactSymbolicCopyPair(pt: PlotPointItem): string | null {
+  const toAscii = (s: string) => s.replace(/−/g, '-');
+  const xSym = pt.xExactText && !PLAIN_DECIMAL_RE.test(pt.xExactText.trim().replace(/−/g, '-'));
+  const ySym = pt.yExactText && !PLAIN_DECIMAL_RE.test(pt.yExactText.trim().replace(/−/g, '-'));
+  if (!xSym && !ySym) return null;
+  const xTxt = pt.xExactText && !isRoundedDecimalDiff(pt.xExactText, pt.xApproxText)
+    ? pt.xExactText.trim()
+    : toAscii(pt.xApproxText);
+  const yTxt = pt.yExactText && !isRoundedDecimalDiff(pt.yExactText, pt.yApproxText)
+    ? pt.yExactText.trim()
+    : toAscii(pt.yApproxText);
   return `(${xTxt}; ${yTxt})`;
 }
 
@@ -113,24 +153,111 @@ export function getPlotPointKindLabel(kind: PlotPointKind, locale: ResolvedLocal
   }
 }
 
+function astHasPeriodicTrig(node: ParsedStudioExpr['ast'], targetVar: 'x' | 'y' = 'x'): boolean {
+  if (!node) return false;
+  const containsVar = (n: NonNullable<ParsedStudioExpr['ast']>): boolean => {
+    switch (n.type) {
+      case 'var': return n.name === targetVar;
+      case 'neg':
+      case 'fn':
+      case 'nthroot': return containsVar(n.arg);
+      case 'bin': return containsVar(n.l) || containsVar(n.r);
+      default: return false;
+    }
+  };
+  const walk = (n: NonNullable<ParsedStudioExpr['ast']>): boolean => {
+    if (n.type === 'fn' && TRIG_FUNCS.has(n.fn) && containsVar(n.arg)) return true;
+    switch (n.type) {
+      case 'neg':
+      case 'fn':
+      case 'nthroot': return walk(n.arg);
+      case 'bin': return walk(n.l) || walk(n.r);
+      default: return false;
+    }
+  };
+  return walk(node);
+}
+
+function getScanRangeFromViewport(vp: GraphViewport): ScanRange {
+  const span = Math.max(1e-6, vp.xMax - vp.xMin);
+  const pad = span * 0.15;
+  return {
+    lo: vp.xMin - pad,
+    hi: vp.xMax + pad,
+  };
+}
+
 /**
- * Generates a non-uniform mathematical grid independent of screen pixels/viewport:
- * dense on [-12, 12] and wider out to [-40, 40].
+ * Checks whether h(x) behaves periodically with some period T inside the scanned range.
  */
-function buildMathScanGrid(extraXs?: number[]): number[] {
+function detectNumericPeriod(fn: (x: number) => number, lo: number, hi: number): number | null {
+  const span = hi - lo;
+  if (!(span > 0)) return null;
+  const candPeriods = [
+    Math.PI * 2,
+    Math.PI,
+    (Math.PI * 2) / 3,
+    Math.PI / 2,
+    (Math.PI * 2) / 5,
+    Math.PI / 3,
+    Math.PI / 4,
+    (Math.PI * 2) / 9,
+    Math.PI / 6,
+    (Math.PI * 2) / 12,
+  ];
+  const probeCount = 8;
+  for (const T of candPeriods) {
+    if (T >= span * 0.75) continue;
+    let valid = 0;
+    let matched = 0;
+    let maxMag = 0;
+    for (let k = 0; k < probeCount; k++) {
+      const x = lo + span * (0.1 + (0.6 * k) / Math.max(1, probeCount - 1));
+      if (x + T > hi) continue;
+      const y1 = fn(x);
+      const y2 = fn(x + T);
+      if (!isFiniteReasonable(y1) || !isFiniteReasonable(y2)) continue;
+      valid++;
+      maxMag = Math.max(maxMag, Math.abs(y1), Math.abs(y2));
+      const tol = 1e-4 * Math.max(1, Math.abs(y1), Math.abs(y2));
+      if (Math.abs(y1 - y2) <= tol) matched++;
+    }
+    if (valid >= 4 && maxMag > 1e-6 && matched === valid) {
+      return T;
+    }
+  }
+  return null;
+}
+
+/**
+ * Generates a scan grid. When scanRange is provided, scans ONLY around the visible viewport
+ * instead of scanning a wide fixed [-40, 40] range.
+ */
+function buildMathScanGrid(extraXs?: number[], scanRange?: ScanRange): number[] {
   const xs: number[] = [];
   const addRange = (lo: number, hi: number, steps: number) => {
     for (let i = 0; i <= steps; i++) {
       xs.push(lo + ((hi - lo) * i) / steps);
     }
   };
-  addRange(MATH_SCAN_WIDE_LO, MATH_SCAN_CORE_LO, 280);
-  addRange(MATH_SCAN_CORE_LO, MATH_SCAN_CORE_HI, 1200);
-  addRange(MATH_SCAN_CORE_HI, MATH_SCAN_WIDE_HI, 280);
-  if (extraXs) {
-    for (const ex of extraXs) {
-      if (Number.isFinite(ex) && ex >= MATH_SCAN_WIDE_LO && ex <= MATH_SCAN_WIDE_HI) {
-        xs.push(ex);
+  if (scanRange && Number.isFinite(scanRange.lo) && Number.isFinite(scanRange.hi) && scanRange.hi > scanRange.lo) {
+    addRange(scanRange.lo, scanRange.hi, 900);
+    if (extraXs) {
+      for (const ex of extraXs) {
+        if (Number.isFinite(ex) && ex >= scanRange.lo && ex <= scanRange.hi) {
+          xs.push(ex);
+        }
+      }
+    }
+  } else {
+    addRange(MATH_SCAN_WIDE_LO, MATH_SCAN_CORE_LO, 280);
+    addRange(MATH_SCAN_CORE_LO, MATH_SCAN_CORE_HI, 1200);
+    addRange(MATH_SCAN_CORE_HI, MATH_SCAN_WIDE_HI, 280);
+    if (extraXs) {
+      for (const ex of extraXs) {
+        if (Number.isFinite(ex) && ex >= MATH_SCAN_WIDE_LO && ex <= MATH_SCAN_WIDE_HI) {
+          xs.push(ex);
+        }
       }
     }
   }
@@ -369,12 +496,28 @@ export function computeExplicitSpecialPoints(
   color: string,
   domainSpans?: readonly FrozenDomainSpan[],
   extraHintXs?: number[],
-  evalYDec?: (x: BigDValue) => BigDValue | null
+  evalYDec?: (x: BigDValue) => BigDValue | null,
+  options?: { scanRange?: ScanRange; isPeriodicHint?: boolean }
 ): PlotPointItem[] {
-  const grid = buildMathScanGrid(extraHintXs);
+  const grid = buildMathScanGrid(extraHintXs, options?.scanRange);
   const ys = grid.map((x) => evalY(x));
   const out: PlotPointItem[] = [];
   let seq = 0;
+
+  // Detect high-frequency periodic oscillation so we never run 64-digit BigD
+  // trig refinement on dozens/hundreds of repeated humps.
+  let candOscCount = 0;
+  for (let i = 1; i < grid.length - 1; i++) {
+    const yL = ys[i - 1];
+    const y = ys[i];
+    const yR = ys[i + 1];
+    if (!isFiniteReasonable(yL) || !isFiniteReasonable(y) || !isFiniteReasonable(yR)) continue;
+    if (yL * y < 0 || (y >= yL && y >= yR && (y > yL || y > yR)) || (y <= yL && y <= yR && (y < yL || y < yR))) {
+      candOscCount++;
+    }
+  }
+  const useFastPeriodicMode = Boolean(options?.isPeriodicHint && candOscCount > PERIODIC_REFINE_THRESHOLD);
+  const activeDec = useFastPeriodicMode ? undefined : evalYDec;
 
   const makePoint = (
     kind: PlotPointKind,
@@ -399,11 +542,11 @@ export function computeExplicitSpecialPoints(
   };
 
   const refineZeroDec = (a: number, b: number, fallbackX: number): { x: BigDValue | number; exact: boolean } => {
-    if (!evalYDec) return { x: fallbackX, exact: false };
-    const r = bisectRootDecimal(evalYDec, a, b);
+    if (!activeDec) return { x: fallbackX, exact: false };
+    const r = bisectRootDecimal(activeDec, a, b);
     if (!r) return { x: fallbackX, exact: false };
     const exactX = verifyExactCleanX(r, (c) => {
-      const v = evalYDec(c);
+      const v = activeDec(c);
       return isBigDFiniteReasonable(v) && v.abs().lt('1e-45');
     });
     if (exactX) return { x: exactX, exact: true };
@@ -417,27 +560,27 @@ export function computeExplicitSpecialPoints(
     fallbackY: number,
     isMax: boolean
   ): { x: BigDValue | number; y: BigDValue | number; exact: boolean } => {
-    if (!evalYDec) return { x: fallbackX, y: fallbackY, exact: false };
+    if (!activeDec) return { x: fallbackX, y: fallbackY, exact: false };
     const obj = isMax
       ? (t: BigDValue) => {
-          const v = evalYDec(t);
+          const v = activeDec(t);
           return v ? v.neg() : null;
         }
-      : evalYDec;
+      : activeDec;
     const best = goldenSectionMinDecimal(obj, lo, hi);
     if (!best) return { x: fallbackX, y: fallbackY, exact: false };
-    const rawY = evalYDec(best.x);
+    const rawY = activeDec(best.x);
     if (!isBigDFiniteReasonable(rawY)) return { x: fallbackX, y: fallbackY, exact: false };
 
     // Only treat a clean integer/half/zero as exact if it strictly improves or matches to 45 digits!
     const exactX = verifyExactCleanX(best.x, (c) => {
-      const vc = evalYDec(c);
+      const vc = activeDec(c);
       if (!isBigDFiniteReasonable(vc)) return false;
       const d = isMax ? vc.minus(rawY) : rawY.minus(vc);
       return d.gte('-1e-45');
     });
     if (exactX) {
-      const yc = evalYDec(exactX);
+      const yc = activeDec(exactX);
       if (isBigDFiniteReasonable(yc)) {
         const yClean = yc.abs().lt('1e-45') ? new BigD(0) : yc;
         return { x: exactX, y: yClean, exact: true };
@@ -447,19 +590,19 @@ export function computeExplicitSpecialPoints(
   };
 
   const refineEdgeDec = (xIn: number, xOut: number, fallback: { x: number; y: number }): { x: BigDValue | number; y: BigDValue | number; exact: boolean } => {
-    if (!evalYDec) return { x: fallback.x, y: fallback.y, exact: false };
-    const edge = bisectDomainEdgeDecimal(evalYDec, xIn, xOut);
+    if (!activeDec) return { x: fallback.x, y: fallback.y, exact: false };
+    const edge = bisectDomainEdgeDecimal(activeDec, xIn, xOut);
     if (!edge) return { x: fallback.x, y: fallback.y, exact: false };
     const exactX = verifyExactCleanX(edge.x, (c) => {
-      const vc = evalYDec(c);
+      const vc = activeDec(c);
       if (!isBigDFiniteReasonable(vc)) return false;
       // Verify the side beyond c is genuinely outside domain
       const dir = xOut > xIn ? new BigD('1e-30') : new BigD('-1e-30');
-      const vOut = evalYDec(c.plus(dir));
+      const vOut = activeDec(c.plus(dir));
       return vOut === null || !vOut.isFinite();
     });
     if (exactX) {
-      const yc = evalYDec(exactX);
+      const yc = activeDec(exactX);
       if (isBigDFiniteReasonable(yc)) {
         const yClean = yc.abs().lt('1e-45') ? new BigD(0) : yc;
         return { x: exactX, y: yClean, exact: true };
@@ -530,9 +673,9 @@ export function computeExplicitSpecialPoints(
       const yPrev = ys[i - 1];
       if (Math.abs(y) < 1e-9) {
         if (isRootGenuine(x, evalY, evalY, () => 0)) {
-          const ref = evalYDec
+          const ref = activeDec
             ? (() => {
-                const v = evalYDec(new BigD(x));
+                const v = activeDec(new BigD(x));
                 return isBigDFiniteReasonable(v) && v.abs().lt('1e-45')
                   ? { x: new BigD(x), exact: true }
                   : refineZeroDec(grid[i - 1], grid[Math.min(grid.length - 1, i + 1)], x);
@@ -599,7 +742,7 @@ export function computeExplicitSpecialPoints(
     }
   }
 
-  // High-precision y-intercept (0, f(0))
+  // High-precision y-intercept (0, f(0)) — always evaluated in 64-digit BigD even for periodic curves!
   const y0 = evalY(0);
   if (isFiniteReasonable(y0)) {
     const hl = evalY(-1e-8);
@@ -612,6 +755,17 @@ export function computeExplicitSpecialPoints(
         pushOrMergePoint(out, makePoint('y_intercept', 0, y0, true));
       }
     }
+  }
+
+  if (useFastPeriodicMode && out.length > PERIODIC_MAX_SPECIAL_PTS) {
+    // Keep y-intercept and points closest to the center of the viewport/origin
+    const center = options?.scanRange ? 0.5 * (options.scanRange.lo + options.scanRange.hi) : 0;
+    const pinned = out.filter((p) => p.kind === 'y_intercept' || p.kind === 'endpoint_closed' || p.kind === 'endpoint_open');
+    const others = out
+      .filter((p) => p.kind !== 'y_intercept' && p.kind !== 'endpoint_closed' && p.kind !== 'endpoint_open')
+      .sort((a, b) => Math.abs(a.x - center) - Math.abs(b.x - center))
+      .slice(0, Math.max(0, PERIODIC_MAX_SPECIAL_PTS - pinned.length));
+    return [...pinned, ...others];
   }
 
   return out;
@@ -636,13 +790,43 @@ export function solveExplicitIntersections(
     extraHintXs?: number[];
     f1Dec?: (x: BigDValue) => BigDValue | null;
     f2Dec?: (x: BigDValue) => BigDValue | null;
+    scanRange?: ScanRange;
+    isPeriodicHint?: boolean;
   }
 ): { points: PlotPointItem[]; notice?: IntersectionPairNotice } {
   const locale = options?.locale ?? 'vi';
   const isEn = locale === 'en';
   const defaultApprox = options?.isApprox ?? true;
-  const f1Dec = options?.f1Dec;
-  const f2Dec = options?.f2Dec;
+  const f1DecRaw = options?.f1Dec;
+  const f2DecRaw = options?.f2Dec;
+
+  const hFn = (x: number) => {
+    const y1 = f1(x);
+    const y2 = f2(x);
+    if (!isFiniteReasonable(y1) || !isFiniteReasonable(y2)) return NaN;
+    return y1 - y2;
+  };
+
+  const grid = buildMathScanGrid(options?.extraHintXs, options?.scanRange);
+  const hs = grid.map((x) => hFn(x));
+
+  // Count crossings to avoid slow 64-digit refinement on infinite periodic families
+  let signChanges = 0;
+  for (let i = 1; i < hs.length; i++) {
+    if (Number.isFinite(hs[i - 1]) && Number.isFinite(hs[i]) && hs[i - 1] * hs[i] < 0) {
+      signChanges++;
+    }
+  }
+  const detectedPeriod =
+    options?.isPeriodicHint && grid.length >= 2
+      ? detectNumericPeriod(hFn, grid[0], grid[grid.length - 1])
+      : null;
+  const isInfinitePeriodic = Boolean(
+    options?.isPeriodicHint && (detectedPeriod !== null && signChanges >= 2 || signChanges > PERIODIC_MAX_IX_PTS)
+  );
+  const useFastPeriodicIx = Boolean(options?.isPeriodicHint && signChanges >= PERIODIC_IX_FAST_THRESHOLD);
+  const f1Dec = useFastPeriodicIx ? undefined : f1DecRaw;
+  const f2Dec = useFastPeriodicIx ? undefined : f2DecRaw;
   const hDec =
     f1Dec && f2Dec
       ? (x: BigDValue): BigDValue | null => {
@@ -652,16 +836,6 @@ export function solveExplicitIntersections(
           return y1.minus(y2);
         }
       : null;
-
-  const hFn = (x: number) => {
-    const y1 = f1(x);
-    const y2 = f2(x);
-    if (!isFiniteReasonable(y1) || !isFiniteReasonable(y2)) return NaN;
-    return y1 - y2;
-  };
-
-  const grid = buildMathScanGrid(options?.extraHintXs);
-  const hs = grid.map((x) => hFn(x));
 
   // Coincident check: detect continuous spans where |h(x)| is identically ~0
   let totalValid = 0;
@@ -858,7 +1032,12 @@ export function solveExplicitIntersections(
   // Sort left-to-right
   found.sort((a, b) => a.xNum - b.xNum);
 
-  const points: PlotPointItem[] = found.map((p, idx) => ({
+  const limitedFound =
+    isInfinitePeriodic && found.length > PERIODIC_MAX_IX_PTS
+      ? found.slice(0, PERIODIC_MAX_IX_PTS)
+      : found;
+
+  const points: PlotPointItem[] = limitedFound.map((p, idx) => ({
     id: `ix_${meta1.id}_${meta2.id}_${idx}`,
     kind: p.tangent ? 'tangent_intersection' : 'intersection',
     x: p.xNum,
@@ -870,6 +1049,20 @@ export function solveExplicitIntersections(
     curveIds: [meta1.id, meta2.id],
     curveLabels: [meta1.label, meta2.label],
   }));
+
+  if (isInfinitePeriodic && points.length > 0) {
+    return {
+      points,
+      notice: {
+        curveIds: [meta1.id, meta2.id],
+        curveLabels: [meta1.label, meta2.label],
+        status: 'infinite_periodic',
+        message: isEn
+          ? `Infinitely many intersections (periodic function): "${meta1.label}" × "${meta2.label}".`
+          : `Vô số giao điểm (hàm tuần hoàn): "${meta1.label}" × "${meta2.label}".`,
+      },
+    };
+  }
 
   return { points };
 }
@@ -891,12 +1084,10 @@ export function buildMode1OverlayPoints(
   const mainColor = '#22d3ee';
   const curveLabel = `y = ${frozenModel.formulaUnicode}`;
 
-  const specialPoints: PlotPointItem[] = frozenModel.markers.map((m) => {
-    const isExact = !m.label.includes('≈') && m.kind !== 'inflection_numeric';
-    const pairMatch = /^\(([^;]+);\s*([^)]+)\)$/.exec(m.label.trim());
-    const xExactText = isExact && pairMatch ? pairMatch[1].trim() : undefined;
-    const yExactText = isExact && pairMatch ? pairMatch[2].trim() : undefined;
-
+  const visibleMarkers = frozenModel.hasTrig
+    ? frozenModel.markers.filter((m) => m.kind !== 'inflection_numeric')
+    : frozenModel.markers;
+  const specialPoints: PlotPointItem[] = visibleMarkers.map((m) => {
     const xApproxText = m.xDecimal ? formatSigDigits25(m.xDecimal) : formatSigDigits25(m.x);
     const yApproxText = m.yDecimal
       ? formatSigDigits25(m.yDecimal)
@@ -911,6 +1102,15 @@ export function buildMode1OverlayPoints(
           })()
         : formatSigDigits25(m.y);
 
+    // Only keep genuine symbolic/exact values — NEVER short rounded display decimals from m.label
+    const xExactText = m.xExactUnicode && !isRoundedDecimalDiff(m.xExactUnicode, xApproxText)
+      ? m.xExactUnicode
+      : undefined;
+    const yExactText = m.yExactUnicode && !isRoundedDecimalDiff(m.yExactUnicode, yApproxText)
+      ? m.yExactUnicode
+      : undefined;
+    const isExact = Boolean(m.isExact && xExactText && yExactText);
+
     return {
       id: `m1_${m.id}`,
       kind: m.kind,
@@ -920,7 +1120,7 @@ export function buildMode1OverlayPoints(
       yExactText,
       xApproxText,
       yApproxText,
-      isApprox: !isExact || !m.xDecimal,
+      isApprox: !isExact,
       color: mainColor,
       curveIds: ['mode1'],
       curveLabels: [curveLabel],
@@ -935,6 +1135,7 @@ export function buildMode1OverlayPoints(
     const mDec = new BigD(mValue);
     const mLabel = `y = ${formatDecimalCompact(mValue, 4)}`;
     const hintXs = frozenModel.markers.map((mk) => mk.x);
+    const scanRange = getScanRangeFromViewport(viewport);
     const res = solveExplicitIntersections(
       frozenModel.evalY,
       () => mValue,
@@ -946,6 +1147,7 @@ export function buildMode1OverlayPoints(
         extraHintXs: hintXs,
         f1Dec: frozenModel.evalYDecimal ?? undefined,
         f2Dec: () => mDec,
+        scanRange,
       }
     );
     intersectionPoints.push(...res.points);
@@ -958,22 +1160,25 @@ export function buildMode1OverlayPoints(
 }
 
 /**
- * Computes Mode 2 (Studio) per-curve special points and pairwise intersections on the math domain.
+ * Computes Mode 2 (Studio) per-curve special points and pairwise intersections around the viewport.
  */
 export function buildStudioOverlayPoints(
   curves: StudioCurveItem[],
   parsedMap: Record<string, ParsedStudioExpr>,
   viewport: GraphViewport,
-  locale: ResolvedLocale
+  locale: ResolvedLocale,
+  options?: { specialPointsCache?: Map<string, PlotPointItem[]> }
 ): GraphAnalysisOverlay {
   const isEn = locale === 'en';
   const specialPoints: PlotPointItem[] = [];
   const intersectionPoints: PlotPointItem[] = [];
   const notices: IntersectionPairNotice[] = [];
+  const scanRange = getScanRangeFromViewport(viewport);
+  const spCache = options?.specialPointsCache;
 
   const visible = curves.filter((c) => c.visible && parsedMap[c.id]?.ok && parsedMap[c.id].ast);
 
-  // 1. Per-curve special points
+  // 1. Per-curve special points (cached per curve so editing one curve never recomputes the others!)
   for (const c of visible) {
     const showPts = c.showPoints !== false;
     if (!showPts) continue;
@@ -981,26 +1186,47 @@ export function buildStudioOverlayPoints(
     if (!p.ast) continue;
     const ast = p.ast;
     const label = c.expr.trim();
+    const isPer = astHasPeriodicTrig(ast, p.kind === 'explicit_x' ? 'y' : 'x');
+    const cacheKey = `${c.id}|${label}|${c.color}|${p.kind}|${scanRange.lo.toFixed(2)}|${scanRange.hi.toFixed(2)}`;
 
+    if (spCache && spCache.has(cacheKey)) {
+      specialPoints.push(...spCache.get(cacheKey)!);
+      continue;
+    }
+
+    let curvePts: PlotPointItem[] = [];
     if (p.kind === 'explicit_y') {
-      const pts = computeExplicitSpecialPoints(
+      curvePts = computeExplicitSpecialPoints(
         (x) => evalStudioAst(ast, x, 0, 0),
         c.id,
         label,
         c.color,
         undefined,
         undefined,
-        (xD) => evalStudioAstDecimal(ast, xD)
+        (xD) => evalStudioAstDecimal(ast, xD),
+        { scanRange, isPeriodicHint: isPer }
       );
-      specialPoints.push(...pts);
+      if (isPer) {
+        const evalFn = (x: number) => evalStudioAst(ast, x, 0, 0);
+        const per = detectNumericPeriod(evalFn, scanRange.lo, scanRange.hi);
+        if (per !== null && curvePts.filter((pt) => pt.kind === 'x_intercept').length >= 2) {
+          notices.push({
+            curveIds: [c.id, 'Ox'],
+            curveLabels: [label, 'Ox'],
+            status: 'infinite_periodic',
+            message: isEn
+              ? `Periodic function "${label}": infinitely many intersections with Ox (showing nearby viewport points).`
+              : `Hàm tuần hoàn "${label}": vô số giao điểm với trục Ox (chỉ tính quanh khung nhìn).`,
+          });
+        }
+      }
     } else if (p.kind === 'explicit_x') {
-      // Sample x = g(y) intercepts numerically and refine in 64-digit BigD (marked ≈)
       const evalX = (y: number) => evalStudioAst(ast, 0, y, 0);
       const evalXDec = (yD: BigDValue) => evalStudioAstDecimal(ast, new BigD(0), yD);
       const x0Dec = evalXDec(new BigD(0));
       const x0 = evalX(0);
       if (isBigDFiniteReasonable(x0Dec)) {
-        specialPoints.push({
+        curvePts.push({
           id: `${c.id}_x0`,
           kind: 'x_intercept',
           x: SNAP_ZERO(x0Dec.toNumber()),
@@ -1013,7 +1239,7 @@ export function buildStudioOverlayPoints(
           curveLabels: [label],
         });
       } else if (isFiniteReasonable(x0)) {
-        specialPoints.push({
+        curvePts.push({
           id: `${c.id}_x0`,
           kind: 'x_intercept',
           x: SNAP_ZERO(x0),
@@ -1026,15 +1252,16 @@ export function buildStudioOverlayPoints(
           curveLabels: [label],
         });
       }
-      const grid = buildMathScanGrid();
+      const ySpan = Math.max(1e-6, viewport.yMax - viewport.yMin);
+      const grid = buildMathScanGrid(undefined, { lo: viewport.yMin - ySpan * 0.15, hi: viewport.yMax + ySpan * 0.15 });
       for (let i = 1; i < grid.length; i++) {
         const xA = evalX(grid[i - 1]);
         const xB = evalX(grid[i]);
         if (isFiniteReasonable(xA) && isFiniteReasonable(xB) && xA * xB < 0) {
           const yr = bisectRootValidated(evalX, evalX, () => 0, grid[i - 1], grid[i]);
           if (yr !== null) {
-            const yrDec = bisectRootDecimal(evalXDec, grid[i - 1], grid[i]);
-            specialPoints.push({
+            const yrDec = isPer ? null : bisectRootDecimal(evalXDec, grid[i - 1], grid[i]);
+            curvePts.push({
               id: `${c.id}_yint_${i}`,
               kind: 'y_intercept',
               x: 0,
@@ -1050,6 +1277,14 @@ export function buildStudioOverlayPoints(
         }
       }
     }
+    if (studioAstContainsTrig(ast)) {
+      curvePts = curvePts.filter((pt) => pt.kind !== 'inflection_numeric');
+    }
+    if (spCache) {
+      if (spCache.size > 48) spCache.clear();
+      spCache.set(cacheKey, curvePts);
+    }
+    specialPoints.push(...curvePts);
   }
 
   // 2. Pairwise intersections
@@ -1067,6 +1302,7 @@ export function buildStudioOverlayPoints(
       if (p1.kind === 'explicit_y' && p2.kind === 'explicit_y') {
         const ast1 = p1.ast;
         const ast2 = p2.ast;
+        const isPer = astHasPeriodicTrig(ast1) || astHasPeriodicTrig(ast2);
         const hintXs = specialPoints
           .filter((sp) => sp.curveIds.includes(c1.id) || sp.curveIds.includes(c2.id))
           .map((sp) => sp.x);
@@ -1081,6 +1317,8 @@ export function buildStudioOverlayPoints(
             extraHintXs: hintXs,
             f1Dec: (xD) => evalStudioAstDecimal(ast1, xD),
             f2Dec: (xD) => evalStudioAstDecimal(ast2, xD),
+            scanRange,
+            isPeriodicHint: isPer,
           }
         );
         intersectionPoints.push(...res.points);
@@ -1089,9 +1327,9 @@ export function buildStudioOverlayPoints(
         (p1.kind === 'explicit_y' && p2.kind === 'implicit') ||
         (p1.kind === 'implicit' && p2.kind === 'explicit_y')
       ) {
-        // Solve F(x, f(x)) = 0 in 64-digit BigD (marked ≈)
         const expCurve = p1.kind === 'explicit_y' ? { c: c1, ast: p1.ast } : { c: c2, ast: p2.ast };
         const impCurve = p1.kind === 'implicit' ? { c: c1, ast: p1.ast } : { c: c2, ast: p2.ast };
+        const isPer = astHasPeriodicTrig(expCurve.ast) || astHasPeriodicTrig(impCurve.ast);
         const fExp = (x: number) => evalStudioAst(expCurve.ast, x, 0, 0);
         const fExpDec = (xD: BigDValue) => evalStudioAstDecimal(expCurve.ast, xD);
         const fRes = (x: number) => {
@@ -1109,19 +1347,24 @@ export function buildStudioOverlayPoints(
           () => 0,
           { id: expCurve.c.id, label: expCurve.c.expr.trim(), color: expCurve.c.color },
           { id: impCurve.c.id, label: impCurve.c.expr.trim(), color: impCurve.c.color },
-          { locale, isApprox: true, f1Dec: fResDec, f2Dec: () => new BigD(0) }
+          { locale, isApprox: true, f1Dec: fResDec, f2Dec: () => new BigD(0), scanRange, isPeriodicHint: isPer }
         );
-        // Recompute real y = f(x) in 64-digit BigD for each found x
         const fixedPts: PlotPointItem[] = res.points.map((pt) => {
-          const xD = new BigD(pt.xApproxText.replace(/−/g, '-'));
-          const yD = fExpDec(xD);
-          if (isBigDFiniteReasonable(yD)) {
-            return {
-              ...pt,
-              y: SNAP_ZERO(yD.toNumber()),
-              yApproxText: formatSigDigits25(yD),
-              isApprox: true,
-            };
+          if (!isPer) {
+            try {
+              const xD = new BigD(pt.xApproxText.replace(/−/g, '-'));
+              const yD = fExpDec(xD);
+              if (isBigDFiniteReasonable(yD)) {
+                return {
+                  ...pt,
+                  y: SNAP_ZERO(yD.toNumber()),
+                  yApproxText: formatSigDigits25(yD),
+                  isApprox: true,
+                };
+              }
+            } catch {
+              // Fall back to float64
+            }
           }
           const realY = SNAP_ZERO(fExp(pt.x));
           return {

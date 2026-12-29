@@ -14,6 +14,9 @@ import { analyzeNaturalDomain, analyzePeriodicity } from './m3_domain_periodicit
 import { differentiateAst, encodeAstRaw, simplifyAst } from './m4_symbolic';
 import { analyzeFunctionVTFs } from './m7_to_m12_analysis';
 import { renderVariationTableSvg, renderVariationTableSvgSafe, SvgThemeMode, TableDomainDisplayMode } from './m13_svg_renderer';
+import { solveAdvancedCaseAD } from './intersection_groups_ad';
+import { solveExtendedCaseEJ } from './intersection_groups_ej';
+import { adaptVariationModelForGraph } from '../features/graphing/core/analysisAdapter';
 import { MathematicalDataModel, PrecisionLevel, StudyRangeConfig, VTFsLocale } from './types';
 import { reconcileWithWolframData } from './wolfram_reconciler';
 
@@ -1699,6 +1702,415 @@ export function getBenchmarkTestSuite(locale: VTFsLocale = 'vi'): TestCaseSpec[]
             `Case(b) m=9: (-∞,0]=${cntBClosed}, (-∞,0)=${cntBOpen} (ok=${okCaseB})`,
             `Case(c) m=2: [0,2]=${cCC}, (0,2]=${cOC}, [0,2)=${cCO}, (0,2)=${cOO} (ok=${okCaseC})`,
             `Bounds: a>b=${mGt.status}, open(2,2]=${mEqOpen.status}, [2,2]=${mEqClosed.functionRangeDescription?.unicode}, 1-2√2=${mExprBound.status} (ok=${okBounds})`,
+          ],
+        };
+      },
+    },
+    {
+      id: 'S7-01',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.1 · Số cực trị |x³ − 3x + 1| = 5',
+      formula: 'x^3 - 3*x',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'J_extrema_abs_fx_plus_m', {
+          mValue: 1, mValueDec: '1', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', ineqOp: '>=', ineqQuantifier: 'forall',
+        }, model.locale ?? 'vi', { skipDiscussion: true });
+        return {
+          passed: res.rootCount === 5,
+          notes: [`extremaCount=${res.rootCount} (expected 5)`, `badge=${res.badgeLabel ?? ''}`],
+        };
+      },
+    },
+    {
+      id: 'S7-02',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.2 · Biện luận cực trị |x³ − 3x + m| (|m|<2: 5; |m|≥2: 3)',
+      formula: 'x^3 - 3*x',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'J_extrema_abs_fx_plus_m', {
+          mValue: 0, mValueDec: '0', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', ineqOp: '>=', ineqQuantifier: 'forall',
+        }, model.locale ?? 'vi', { skipDiscussion: false });
+        const checkAt = (m: number) =>
+          solveExtendedCaseEJ(model, 'J_extrema_abs_fx_plus_m', {
+            mValue: m, mValueDec: String(m), aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+            quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+            tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+            intervalA: -2, intervalB: 2, rootScope: 'all', ineqOp: '>=', ineqQuantifier: 'forall',
+          }, model.locale ?? 'vi', { skipDiscussion: true }).rootCount;
+        const cM3 = checkAt(-3), cM2 = checkAt(-2), cM1 = checkAt(-1), c0 = checkAt(0), cP2 = checkAt(2), cP3 = checkAt(3);
+        const discOk =
+          res.discussion.some((r) => r.rootCount === 5 && r.minBound === -2 && r.maxBound === 2 && !r.leftInclusive && !r.rightInclusive) &&
+          res.discussion.some((r) => r.rootCount === 3 && r.minBound === '-Inf' && r.maxBound === -2 && r.rightInclusive === true) &&
+          res.discussion.some((r) => r.rootCount === 3 && r.minBound === 2 && r.maxBound === '+Inf' && r.leftInclusive === true);
+        const valsOk = cM3 === 3 && cM2 === 3 && cM1 === 5 && c0 === 5 && cP2 === 3 && cP3 === 3;
+        return {
+          passed: valsOk && discOk,
+          notes: [
+            `samples: m=-3→${cM3}, m=-2→${cM2}, m=-1→${cM1}, m=0→${c0}, m=2→${cP2}, m=3→${cP3}`,
+            `rows: ${res.discussion.map((r) => `${r.label}=>${r.rootCount}`).join(' | ')}`,
+          ],
+        };
+      },
+    },
+    {
+      id: 'S7-03',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.3 · Số cực trị |x⁴ − 2x² + 0.5| = 7',
+      formula: 'x^4 - 2*x^2',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'J_extrema_abs_fx_plus_m', {
+          mValue: 0.5, mValueDec: '0.5', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', ineqOp: '>=', ineqQuantifier: 'forall',
+        }, model.locale ?? 'vi', { skipDiscussion: true });
+        return {
+          passed: res.rootCount === 7,
+          notes: [`extremaCount=${res.rootCount} (expected 7)`],
+        };
+      },
+    },
+    {
+      id: 'S7-04',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.4 · Nghiệm xa ln(x) = 5 → 1 nghiệm e⁵ ≈ 148.413',
+      formula: 'ln(x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveAdvancedCaseAD(model, 'A_fm', {
+          mValue: 5, mValueDec: '5', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm',
+        }, model.locale ?? 'vi', { skipDiscussion: true });
+        const expected = Math.exp(5);
+        const first = res.xRoots[0]?.xNum;
+        const ok = res.rootCount === 1 && typeof first === 'number' && Math.abs(first - expected) < 1e-3;
+        return {
+          passed: ok,
+          notes: [`rootCount=${res.rootCount}, x=${first ?? 'none'} (expected e^5≈${expected.toFixed(6)})`],
+        };
+      },
+    },
+    {
+      id: 'S7-05',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.5 · sin(x) = 0.5 trên D → vô số nghiệm',
+      formula: 'sin(x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveAdvancedCaseAD(model, 'A_fm', {
+          mValue: 0.5, mValueDec: '0.5', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm',
+        }, model.locale ?? 'vi', { skipDiscussion: true });
+        return {
+          passed: res.rootCount === 'Inf',
+          notes: [`rootCount=${res.rootCount} (expected Inf)`, res.explanation],
+        };
+      },
+    },
+    {
+      id: 'S7-06',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.6 · sin(x) = 0.5 trên [0; 100] → 32 nghiệm',
+      formula: 'sin(x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'G_count_interval', {
+          mValue: 0.5, mValueDec: '0.5', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: 0, intervalB: 100, intervalAInclusive: true, intervalBInclusive: true,
+          intervalAInf: false, intervalBInf: false,
+          rootScope: 'interval', ineqOp: '>=', ineqQuantifier: 'forall',
+        }, model.locale ?? 'vi', { skipDiscussion: true });
+        return {
+          passed: res.rootCount === 32,
+          notes: [`rootCount=${res.rootCount} (expected 32)`, res.explanation],
+        };
+      },
+    },
+    {
+      id: 'S7-07',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.7 · ∃x ∈ [0; 1]: (x²−1)/(x−1) ≥ m → m < 2',
+      formula: '(x^2 - 1)/(x - 1)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'I_ineq', {
+          mValue: 2, mValueDec: '2', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: 0, intervalB: 1, intervalAInclusive: true, intervalBInclusive: true,
+          intervalAInf: false, intervalBInf: false,
+          rootScope: 'interval', ineqOp: '>=', ineqQuantifier: 'exists', ineqRhsMode: 'm',
+        }, model.locale ?? 'vi', { skipDiscussion: false });
+        const cond = (res.ineqConditionText ?? '').replace(/\s+/g, '');
+        const ok = (cond.includes('m<2') || cond.includes('(-∞;2)')) && !cond.includes('m≤') && res.maxAttained === false && res.rootCount === 0;
+        return {
+          passed: ok,
+          notes: [`cond=${res.ineqConditionText ?? 'none'}`, `maxAttained=${String(res.maxAttained)}`, `at m=2 rootCount=${res.rootCount}`],
+        };
+      },
+    },
+    {
+      id: 'S7-08',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§7.8 · Đồ thị sin(5x) + cos(2x) phủ toàn trục (không bị cắt [0; 2π])',
+      formula: 'sin(5x) + cos(2x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const gm = adaptVariationModelForGraph(model);
+        const spanInfinite =
+          gm.domainSpans.length > 0 &&
+          gm.domainSpans.some((s) => s.left === -Infinity && s.right === Infinity);
+        const evalOk =
+          gm.evalY !== null &&
+          Number.isFinite(gm.evalY(-10)) &&
+          Number.isFinite(gm.evalY(10)) &&
+          Number.isFinite(gm.evalY(0));
+        return {
+          passed: gm.canPlot && gm.isTruePeriodicTrig && spanInfinite && evalOk,
+          notes: [
+            `isTruePeriodicTrig=${gm.isTruePeriodicTrig}`,
+            `period=${gm.periodNumeric?.toFixed(4) ?? 'none'}`,
+            `domainSpans=${JSON.stringify(gm.domainSpans.map((s) => [s.left, s.right]))}`,
+            `eval(-10)=${gm.evalY ? gm.evalY(-10).toFixed(4) : 'null'}, eval(10)=${gm.evalY ? gm.evalY(10).toFixed(4) : 'null'}`,
+          ],
+        };
+      },
+    },
+    {
+      id: 'S8-01',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.1 · Không nhận nghiệm giả đuôi tiến 0: x*exp(-x) = 0 có đúng 1 nghiệm',
+      formula: 'x*exp(-x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'H_exact_k', {
+          mValue: 0, mValueDec: '0', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', rootComparator: 'exact', rootTargetK: 1,
+          ineqOp: '>=', ineqQuantifier: 'forall',
+        }, 'vi', { skipDiscussion: true });
+        return {
+          passed: res.supported && res.rootCount === 1 && res.xRoots.length === 1 && Math.abs(res.xRoots[0].xNum) < 1e-6,
+          notes: [`rootCount=${res.rootCount}`, `roots=[${res.xRoots.map((r) => r.xNum.toFixed(6)).join(', ')}]`],
+        };
+      },
+    },
+    {
+      id: 'S8-02',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.2 · Không nhận nghiệm giả đuôi tiến 0: exp(x) = 0 vô nghiệm',
+      formula: 'exp(x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'H_exact_k', {
+          mValue: 0, mValueDec: '0', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', rootComparator: 'exact', rootTargetK: 0,
+          ineqOp: '>=', ineqQuantifier: 'forall',
+        }, 'vi', { skipDiscussion: true });
+        return {
+          passed: res.supported && res.rootCount === 0 && res.xRoots.length === 0,
+          notes: [`rootCount=${res.rootCount}`, `roots=[${res.xRoots.map((r) => r.xNum.toFixed(6)).join(', ')}]`],
+        };
+      },
+    },
+    {
+      id: 'S8-03',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.3 · Nghiệm kép gốc & không giả đuôi: x^2*exp(x) = 0 có đúng 1 nghiệm',
+      formula: 'x^2*exp(x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'H_exact_k', {
+          mValue: 0, mValueDec: '0', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', rootComparator: 'exact', rootTargetK: 1,
+          ineqOp: '>=', ineqQuantifier: 'forall',
+        }, 'vi', { skipDiscussion: true });
+        return {
+          passed: res.supported && res.rootCount === 1 && res.xRoots.length === 1 && Math.abs(res.xRoots[0].xNum) < 1e-6,
+          notes: [`rootCount=${res.rootCount}`, `roots=[${res.xRoots.map((r) => r.xNum.toFixed(6)).join(', ')}]`],
+        };
+      },
+    },
+    {
+      id: 'S8-04',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.4 · Không mất nghiệm sát tiệm cận: x + 1/x = 100 có 2 nghiệm',
+      formula: 'x + 1/x',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'H_exact_k', {
+          mValue: 100, mValueDec: '100', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', rootComparator: 'exact', rootTargetK: 2,
+          ineqOp: '>=', ineqQuantifier: 'forall',
+        }, 'vi', { skipDiscussion: true });
+        const xs = res.xRoots.map((r) => r.xNum).sort((a, b) => a - b);
+        const okVals = xs.length === 2 && Math.abs(xs[0] - 0.010001) < 1e-4 && Math.abs(xs[1] - 99.989999) < 1e-3;
+        return {
+          passed: res.supported && res.rootCount === 2 && okVals,
+          notes: [`rootCount=${res.rootCount}`, `roots=[${xs.map((x) => x.toFixed(6)).join(', ')}]`],
+        };
+      },
+    },
+    {
+      id: 'S8-05',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.5 · Không mất nghiệm sát tiệm cận: x + 1/x = 1000 có 2 nghiệm',
+      formula: 'x + 1/x',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'H_exact_k', {
+          mValue: 1000, mValueDec: '1000', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', rootComparator: 'exact', rootTargetK: 2,
+          ineqOp: '>=', ineqQuantifier: 'forall',
+        }, 'vi', { skipDiscussion: true });
+        const xs = res.xRoots.map((r) => r.xNum).sort((a, b) => a - b);
+        const okVals = xs.length === 2 && Math.abs(xs[0] - 0.001) < 1e-5 && Math.abs(xs[1] - 999.999) < 1e-3;
+        return {
+          passed: res.supported && res.rootCount === 2 && okVals,
+          notes: [`rootCount=${res.rootCount}`, `roots=[${xs.map((x) => x.toFixed(6)).join(', ')}]`],
+        };
+      },
+    },
+    {
+      id: 'S8-06',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.6 · H_exact_k tính kết luận đúng k kể cả khi skipDiscussion=true (x^2, k=2 → m>0)',
+      formula: 'x^2',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'H_exact_k', {
+          mValue: 1, mValueDec: '1', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', rootComparator: 'exact', rootTargetK: 2,
+          ineqOp: '>=', ineqQuantifier: 'forall',
+        }, 'vi', { skipDiscussion: true });
+        const cond = res.conditionResultText ?? '';
+        const ok =
+          res.supported &&
+          res.discussion.length === 0 &&
+          (cond.includes('(0; +∞)') || cond.includes('m > 0')) &&
+          res.explanation.includes('m > 0');
+        return {
+          passed: ok,
+          notes: [`cond="${cond}"`, `explanation="${res.explanation}"`, `discussionLen=${res.discussion.length}`],
+        };
+      },
+    },
+    {
+      id: 'S8-07',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.7 · H_exact_k sửa ghi tập điểm rời: x^3-3x, k=2 → m ∈ {−2; 2}',
+      formula: 'x^3 - 3x',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const res = solveExtendedCaseEJ(model, 'H_exact_k', {
+          mValue: 2, mValueDec: '2', aVal: 1, bVal: 0, gExpr: 'm', uExpr: 'x',
+          quadAExpr: '1', quadBExpr: '0', quadCExpr: 'm', nVal: 0, x0Val: 0, y0Val: 0, hExpr: 'x',
+          tangentMode: 'at_x0', isolateAExpr: 'x', isolateBExpr: '1',
+          intervalA: -2, intervalB: 2, rootScope: 'all', rootComparator: 'exact', rootTargetK: 2,
+          ineqOp: '>=', ineqQuantifier: 'forall',
+        }, 'vi');
+        const cond = res.conditionResultText ?? '';
+        const noDupPrefix = !res.explanation.includes('m ∈ m =');
+        const hasSet = cond.includes('{') && cond.includes('2') && (cond.includes('−2') || cond.includes('-2'));
+        return {
+          passed: res.supported && noDupPrefix && hasSet,
+          notes: [`cond="${cond}"`, `explanation="${res.explanation}"`],
+        };
+      },
+    },
+    {
+      id: 'S8-08',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.8 · Bỏ điểm uốn của hàm lượng giác: sin(5x)+cos(2x) → 0 điểm uốn',
+      formula: 'sin(5x) + cos(2x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const gm = adaptVariationModelForGraph(model);
+        const infCount = gm.markers.filter((m) => m.kind === 'inflection_numeric').length;
+        const critInfCount = model.criticalPoints.filter((p) => p.pointTypes.includes('inflection')).length;
+        return {
+          passed: gm.hasTrig && infCount === 0 && critInfCount === 0,
+          notes: [`hasTrig=${gm.hasTrig}`, `graphInflections=${infCount}`, `engineInflections=${critInfCount}`],
+        };
+      },
+    },
+    {
+      id: 'S8-09',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.9 · Bỏ điểm uốn với x*sin(x), arctan(x) và vẫn giữ giao điểm (0; 0) của sin(x)',
+      formula: 'sin(x)',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const gmSin = adaptVariationModelForGraph(model);
+        const sinInf = gmSin.markers.filter((m) => m.kind === 'inflection_numeric').length;
+        const sinKeepsOrigin = gmSin.markers.some(
+          (m) => (m.kind === 'x_intercept' || m.kind === 'y_intercept') && Math.abs(m.x) < 1e-6 && Math.abs(m.y) < 1e-6
+        );
+        const gmXSin = adaptVariationModelForGraph(analyzeFunctionVTFs('x*sin(x)', DEFAULT_REAL, 25, 'vi'));
+        const xSinInf = gmXSin.markers.filter((m) => m.kind === 'inflection_numeric').length;
+        const gmAtan = adaptVariationModelForGraph(analyzeFunctionVTFs('arctan(x)', DEFAULT_REAL, 25, 'vi'));
+        const atanInf = gmAtan.markers.filter((m) => m.kind === 'inflection_numeric').length;
+        return {
+          passed:
+            gmSin.hasTrig &&
+            sinInf === 0 &&
+            sinKeepsOrigin &&
+            gmXSin.hasTrig &&
+            xSinInf === 0 &&
+            gmAtan.hasTrig &&
+            atanInf === 0,
+          notes: [
+            `sin: hasTrig=${gmSin.hasTrig}, inf=${sinInf}, originIntercept=${sinKeepsOrigin}`,
+            `x*sin(x): hasTrig=${gmXSin.hasTrig}, inf=${xSinInf}`,
+            `arctan(x): hasTrig=${gmAtan.hasTrig}, inf=${atanInf}`,
+          ],
+        };
+      },
+    },
+    {
+      id: 'S8-10',
+      group: '8. Nhóm G-J & Đồ thị tuần hoàn (§7)',
+      title: '§8.10 · Giữ nguyên điểm uốn hàm không lượng giác: x^3 - 3x có điểm uốn (0; 0)',
+      formula: 'x^3 - 3x',
+      range: DEFAULT_REAL,
+      expectedChecks: (model) => {
+        const gm = adaptVariationModelForGraph(model);
+        const infs = gm.markers.filter((m) => m.kind === 'inflection_numeric');
+        const hasOrigin = gm.markers.some(
+          (m) => Math.abs(m.x) < 1e-3 && Math.abs(m.y) < 1e-3 && m.kind === 'inflection_numeric'
+        );
+        // Note: if (0;0) was merged with x_intercept/y_intercept via unique coord check in adapter, check secondDeriv directly too
+        const hasEngineInf = model.criticalPoints.some(
+          (p) => Math.abs(p.xNumeric) < 1e-3 && p.pointTypes.includes('inflection')
+        );
+        return {
+          passed: !gm.hasTrig && (hasOrigin || (infs.length >= 1 && Math.abs(infs[0].x) < 1e-2) || hasEngineInf),
+          notes: [
+            `hasTrig=${gm.hasTrig}`,
+            `graphInflections=${infs.map((m) => `(${m.x.toFixed(3)},${m.y.toFixed(3)})`).join(',')}`,
+            `hasEngineInf=${hasEngineInf}`,
           ],
         };
       },

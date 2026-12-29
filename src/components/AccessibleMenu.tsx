@@ -84,11 +84,11 @@ export function AccessibleMenu({
         aria-controls={panelId}
         aria-label={ariaLabel}
         onClick={() => setOpen((v) => !v)}
-        className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-500/60 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-400 whitespace-nowrap ${triggerClassName}`}
+        className={`inline-flex min-h-[40px] sm:min-h-[34px] items-center justify-center gap-1.5 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-2.5 py-1 text-xs font-medium text-[#D5DAE2] transition-colors hover:border-white/[0.15] hover:bg-[#232831] hover:text-[#F2F4F7] focus-visible:outline-2 focus-visible:outline-[#62C3CF] whitespace-nowrap ${triggerClassName}`}
       >
         {label}
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`h-3.5 w-3.5 shrink-0 text-[#788292] transition-transform ${open ? 'rotate-180' : ''}`}
           aria-hidden="true"
         />
       </button>
@@ -98,7 +98,7 @@ export function AccessibleMenu({
           ref={panelRef}
           id={panelId}
           role="menu"
-          className={`absolute top-full z-40 mt-1.5 min-w-[210px] max-w-[calc(100vw-24px)] rounded-md border border-slate-700 bg-[#0b1120] p-1.5 shadow-2xl ${alignClass} ${panelClassName}`}
+          className={`absolute top-full z-40 mt-1.5 min-w-[210px] max-w-[calc(100vw-24px)] rounded-[10px] border border-white/[0.12] bg-[#15181D] p-1.5 shadow-xl shadow-black/40 ${alignClass} ${panelClassName}`}
         >
           {children(() => setOpen(false))}
         </div>

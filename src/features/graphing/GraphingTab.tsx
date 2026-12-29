@@ -7,8 +7,10 @@ import { Mode1OverlayBar } from './components/Mode1OverlayBar';
 import { PointInspectorPopover } from './components/PointInspectorPopover';
 import { StudioSidebar } from './components/StudioSidebar';
 import { adaptVariationModelForGraph } from './core/analysisAdapter';
+import { parseExpression } from '../../engine/m1_parser';
+import { detectPeriodicTrigMeta, PeriodicTrigMeta } from './core/periodicTrig';
 import { evalStudioAst, ParsedStudioExpr, parseStudioEntry } from './core/expression';
-import { buildMode1OverlayPoints, buildStudioOverlayPoints, PlotPointItem } from './core/pointsAndIntersections';
+import { buildMode1OverlayPoints, GraphAnalysisOverlay, PlotPointItem } from './core/pointsAndIntersections';
 import { Polyline2D, sampleExplicitFunction, sampleExplicitInY, samplePolarCurve } from './core/sampler';
 import { createDebouncedStorageWriter, DEFAULT_STUDIO_CURVES, loadGraphingState } from './core/storage';
 import { generateAxisSubdivisions } from './core/ticks';
@@ -24,10 +26,11 @@ import {
   StudioCurveItem,
 } from './core/types';
 import { computeFitViewport, createDefaultViewport, enforceAspectRatio, FitPoint, panViewport, screenToWorld, worldToScreen, zoomViewportAt } from './core/viewport';
-import { renderCoordinatePlane } from './render/canvasRenderer';
+import { renderCoordinatePlane, renderCrosshairOverlay } from './render/canvasRenderer';
 import { downloadGraphPng, downloadGraphSvg } from './render/exportGraph';
 import { renderPlotLayers, StudioPlotDrawable } from './render/plotLayers';
 import type { ImplicitWorkerResponse } from './workers/implicit.worker';
+import type { OverlayWorkerResponse } from './workers/overlay.worker';
 
 export interface GraphingTabProps {
   model: MathematicalDataModel;
@@ -58,8 +61,14 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     initialRef.current.studioCurves ?? DEFAULT_STUDIO_CURVES
   );
   const [implicitMap, setImplicitMap] = useState<Record<string, ImplicitRenderResult>>({});
+  const [studioOverlay, setStudioOverlay] = useState<GraphAnalysisOverlay>({
+    specialPoints: [],
+    intersectionPoints: [],
+    notices: [],
+    outsideViewportCount: 0,
+  });
+  const [isInteracting, setIsInteracting] = useState(false);
   const [pngScale, setPngScale] = useState<2 | 4>(2);
-  const [hover, setHover] = useState<PointerHoverState | null>(null);
   const [hoverOnPoint, setHoverOnPoint] = useState(false);
   const [selectedPick, setSelectedPick] = useState<{
     points: PlotPointItem[];
@@ -70,6 +79,10 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const crosshairCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const coordLabelRef = useRef<HTMLDivElement | null>(null);
+  const hoverRef = useRef<PointerHoverState | null>(null);
+  const hoverOnPointRef = useRef(false);
   const dragRef = useRef<{
     active: boolean;
     pointerId: number;
@@ -82,6 +95,21 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
   } | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const workerJobRef = useRef(0);
+  const overlayWorkerRef = useRef<Worker | null>(null);
+  const overlayJobRef = useRef(0);
+  const overlayInFlightRef = useRef(false);
+  const parsedCacheRef = useRef<Map<string, ParsedStudioExpr>>(new Map());
+  const periodicMetaCacheRef = useRef<Map<string, PeriodicTrigMeta>>(new Map());
+  const lastValidParsedRef = useRef<Map<string, ParsedStudioExpr>>(new Map());
+  const sampleCacheRef = useRef<Map<string, Polyline2D[]>>(new Map());
+  const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const lastPinchDistRef = useRef<number | null>(null);
+  const hoveredPointIdRef = useRef<string | null>(null);
+  const [hoveredPointId, setHoveredPointId] = useState<string | null>(null);
+  const vpRafRef = useRef<number | null>(null);
+  const pendingViewportRef = useRef<GraphViewport | null>(null);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isInteractingRef = useRef(false);
 
   const frozenModel = useMemo(() => adaptVariationModelForGraph(model), [model]);
   const storageWriter = useMemo(() => createDebouncedStorageWriter(250), []);
@@ -112,11 +140,17 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     setViewport((vp) => enforceAspectRatio(vp, canvasSize.width, canvasSize.height));
   }, [axisOptions.lockAspectRatio, canvasSize.width, canvasSize.height]);
 
-  // Mode 1 explicit curve sampling
+  // Mode 1 explicit curve sampling (coarse during active pan/zoom, full quality when settled)
   const mode1Polylines: Polyline2D[] = useMemo(() => {
     if (mode !== 'sync' || !frozenModel.canPlot || !frozenModel.evalY) return [];
-    return sampleExplicitFunction(frozenModel.evalY, viewport, canvasSize.width, frozenModel.domainSpans);
-  }, [mode, frozenModel, viewport, canvasSize.width]);
+    return sampleExplicitFunction(
+      frozenModel.evalY,
+      viewport,
+      canvasSize.width,
+      frozenModel.domainSpans,
+      { coarse: isInteracting }
+    );
+  }, [mode, frozenModel, viewport, canvasSize.width, isInteracting]);
 
   const mRange = useMemo(() => {
     const ys = frozenModel.markers.map((m) => m.y).filter(Number.isFinite);
@@ -125,23 +159,50 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     return { min: Number(lo.toFixed(1)), max: Number(hi.toFixed(1)), step: Number(Math.max(0.02, (hi - lo) / 200).toFixed(2)) };
   }, [frozenModel.markers, viewport.yMin, viewport.yMax]);
 
-  // Studio parsing + 1D sampling
+  // Per-curve cached Studio parsing (re-parses only curves whose expr changed)
   const studioParsedMap = useMemo(() => {
+    const cache = parsedCacheRef.current;
     const map: Record<string, ParsedStudioExpr> = {};
-    for (const c of studioCurves) map[c.id] = parseStudioEntry(c.expr);
+    for (const c of studioCurves) {
+      let parsed = cache.get(c.expr);
+      if (!parsed) {
+        parsed = parseStudioEntry(c.expr);
+        if (cache.size > 64) cache.clear();
+        cache.set(c.expr, parsed);
+      }
+      map[c.id] = parsed;
+      if (parsed.ok && parsed.ast) {
+        lastValidParsedRef.current.set(c.id, parsed);
+      }
+    }
     return map;
   }, [studioCurves]);
 
-  // Implicit worker dispatch for Mode 2
+  // Effective AST map for plotting: keeps last valid curve if user has an invalid edit committed
+  const studioEffectiveParsedMap = useMemo(() => {
+    const map: Record<string, ParsedStudioExpr> = {};
+    for (const c of studioCurves) {
+      const p = studioParsedMap[c.id];
+      if (p?.ok && p.ast) {
+        map[c.id] = p;
+      } else {
+        const prev = lastValidParsedRef.current.get(c.id);
+        map[c.id] = prev ?? p;
+      }
+    }
+    return map;
+  }, [studioCurves, studioParsedMap]);
+
+  // Implicit worker dispatch for Mode 2 (waits until pan/zoom settles)
   useEffect(() => {
-    if (mode !== 'studio') return;
+    if (mode !== 'studio' || isInteracting) return;
     const heavyItems = studioCurves
       .filter((c) => c.visible)
-      .map((c) => ({ c, p: studioParsedMap[c.id] }))
+      .map((c) => ({ c, p: studioEffectiveParsedMap[c.id] }))
       .filter((x) => x.p?.ok && (x.p.kind === 'implicit' || x.p.kind === 'inequality') && x.p.ast);
 
     if (heavyItems.length === 0) {
-      setImplicitMap({});
+      setImplicitMap((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
 
@@ -167,26 +228,127 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
         ineqOp: x.p.ineqOp,
       })),
     });
-  }, [mode, studioCurves, studioParsedMap, viewport]);
+  }, [mode, isInteracting, studioCurves, studioEffectiveParsedMap, viewport]);
 
-  useEffect(() => () => { workerRef.current?.terminate(); workerRef.current = null; }, []);
+  // Overlay worker dispatch for Studio special points & pairwise intersections (cancels stale busy jobs!)
+  useEffect(() => {
+    if (mode !== 'studio' || isInteracting) return;
+    const activeCurves = studioCurves.filter(
+      (c) => c.visible && studioEffectiveParsedMap[c.id]?.ok && studioEffectiveParsedMap[c.id]?.ast
+    );
+    if (activeCurves.length === 0) {
+      setStudioOverlay((prev) =>
+        prev.specialPoints.length === 0 && prev.intersectionPoints.length === 0 && prev.notices.length === 0
+          ? prev
+          : { specialPoints: [], intersectionPoints: [], notices: [], outsideViewportCount: 0 }
+      );
+      return;
+    }
 
+    if (overlayInFlightRef.current && overlayWorkerRef.current) {
+      overlayWorkerRef.current.terminate();
+      overlayWorkerRef.current = null;
+      overlayInFlightRef.current = false;
+    }
+    if (!overlayWorkerRef.current) {
+      overlayWorkerRef.current = new Worker(new URL('./workers/overlay.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+    }
+    const worker = overlayWorkerRef.current;
+    const jobId = ++overlayJobRef.current;
+    overlayInFlightRef.current = true;
+    worker.onmessage = (ev: MessageEvent<OverlayWorkerResponse>) => {
+      if (ev.data?.jobId === overlayJobRef.current) {
+        overlayInFlightRef.current = false;
+        setStudioOverlay(ev.data.overlay);
+      }
+    };
+    worker.postMessage({
+      jobId,
+      curves: studioCurves,
+      parsedMap: studioEffectiveParsedMap,
+      viewport,
+      locale,
+    });
+  }, [mode, isInteracting, studioCurves, studioEffectiveParsedMap, viewport, locale]);
+
+  useEffect(
+    () => () => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      overlayWorkerRef.current?.terminate();
+      overlayWorkerRef.current = null;
+      overlayInFlightRef.current = false;
+      if (vpRafRef.current !== null) {
+        window.cancelAnimationFrame(vpRafRef.current);
+        vpRafRef.current = null;
+      }
+      if (settleTimerRef.current !== null) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    },
+    []
+  );
+
+  // Per-curve cached sampling (only re-samples a curve when its AST, viewport, size, or coarse flag changes)
   const studioDrawables: StudioPlotDrawable[] = useMemo(() => {
     if (mode !== 'studio') return [];
+    const cache = sampleCacheRef.current;
+    const vpKey = `${viewport.xMin.toFixed(6)}_${viewport.xMax.toFixed(6)}_${viewport.yMin.toFixed(6)}_${viewport.yMax.toFixed(6)}`;
+    const coarseFlag = isInteracting ? 1 : 0;
+
     return studioCurves
-      .filter((c) => c.visible && studioParsedMap[c.id]?.ok && studioParsedMap[c.id].ast)
+      .filter((c) => c.visible && studioEffectiveParsedMap[c.id]?.ok && studioEffectiveParsedMap[c.id].ast)
       .map((c) => {
-        const p = studioParsedMap[c.id];
+        const p = studioEffectiveParsedMap[c.id];
         let polylines: Polyline2D[] = [];
-        if (p.kind === 'explicit_y' && p.ast) {
-          const ast = p.ast;
-          polylines = sampleExplicitFunction((x) => evalStudioAst(ast, x, 0, 0), viewport, canvasSize.width);
-        } else if (p.kind === 'explicit_x' && p.ast) {
-          const ast = p.ast;
-          polylines = sampleExplicitInY((y) => evalStudioAst(ast, 0, y, 0), viewport, canvasSize.height);
-        } else if (p.kind === 'polar' && p.ast) {
-          const ast = p.ast;
-          polylines = samplePolarCurve((th) => evalStudioAst(ast, 0, 0, th));
+        let evalY: ((x: number) => number) | undefined;
+        let periodicMeta: PeriodicTrigMeta | undefined;
+        if (p.ast && (p.kind === 'explicit_y' || p.kind === 'explicit_x' || p.kind === 'polar')) {
+          if (p.kind === 'explicit_y') {
+            const ast = p.ast;
+            evalY = (x) => evalStudioAst(ast, x, 0, 0);
+            let pMeta = periodicMetaCacheRef.current.get(c.expr);
+            if (!pMeta) {
+              const rhs = c.expr.replace(/^\s*(?:y|f\s*\(\s*x\s*\))\s*=\s*/i, '').trim();
+              const parsedEng = parseExpression(rhs, 'en');
+              pMeta = parsedEng.ok && parsedEng.ast
+                ? detectPeriodicTrigMeta(parsedEng.ast)
+                : { isTruePeriodicTrig: false, asymptotes: [] };
+              if (periodicMetaCacheRef.current.size > 64) periodicMetaCacheRef.current.clear();
+              periodicMetaCacheRef.current.set(c.expr, pMeta);
+            }
+            periodicMeta = pMeta;
+          }
+          const sKey = `${c.id}|${c.expr}|${p.kind}|${p.kind === 'polar' ? 'p' : vpKey}|${canvasSize.width}x${canvasSize.height}|${coarseFlag}`;
+          const cached = cache.get(sKey);
+          if (cached) {
+            polylines = cached;
+          } else {
+            const ast = p.ast;
+            if (p.kind === 'explicit_y') {
+              polylines = sampleExplicitFunction(
+                evalY!,
+                viewport,
+                canvasSize.width,
+                undefined,
+                { coarse: isInteracting }
+              );
+            } else if (p.kind === 'explicit_x') {
+              polylines = sampleExplicitInY(
+                (y) => evalStudioAst(ast, 0, y, 0),
+                viewport,
+                canvasSize.height,
+                { coarse: isInteracting }
+              );
+            } else {
+              polylines = samplePolarCurve((th) => evalStudioAst(ast, 0, 0, th));
+            }
+            if (cache.size > 48) cache.clear();
+            cache.set(sKey, polylines);
+          }
         }
         return {
           id: c.id,
@@ -194,18 +356,19 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
           lineStyle: c.lineStyle,
           polylines,
           implicit: p.kind === 'implicit' || p.kind === 'inequality' ? implicitMap[c.id] : undefined,
+          evalY,
+          periodicMeta,
         };
       });
-  }, [mode, studioCurves, studioParsedMap, viewport, canvasSize.width, canvasSize.height, implicitMap]);
+  }, [mode, studioCurves, studioEffectiveParsedMap, viewport, canvasSize.width, canvasSize.height, implicitMap, isInteracting]);
 
-  // Mathematical-domain special points & intersections (independent of pixels / viewport!)
-  const MATH_NEUTRAL_VP: GraphViewport = useMemo(() => ({ xMin: -10, xMax: 10, yMin: -10, yMax: 10 }), []);
-  const overlayMath = useMemo(() => {
-    if (mode === 'sync') {
-      return buildMode1OverlayPoints(frozenModel, mode1Overlays.showLineM, mode1Overlays.mValue, MATH_NEUTRAL_VP, locale);
-    }
-    return buildStudioOverlayPoints(studioCurves, studioParsedMap, MATH_NEUTRAL_VP, locale);
-  }, [mode, frozenModel, mode1Overlays.showLineM, mode1Overlays.mValue, studioCurves, studioParsedMap, MATH_NEUTRAL_VP, locale]);
+  // Mode 1 overlay (sync) stays instant; Mode 2 overlay comes from overlay.worker.ts
+  const mode1Overlay = useMemo(() => {
+    if (mode !== 'sync') return null;
+    return buildMode1OverlayPoints(frozenModel, mode1Overlays.showLineM, mode1Overlays.mValue, viewport, locale);
+  }, [mode, frozenModel, mode1Overlays.showLineM, mode1Overlays.mValue, viewport, locale]);
+
+  const overlayMath = mode === 'sync' && mode1Overlay ? mode1Overlay : studioOverlay;
 
   const outsideViewportCount = useMemo(
     () =>
@@ -218,12 +381,14 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
   const clickablePoints = useMemo(() => {
     if (mode === 'sync') {
       const m1Special = mode1Overlays.showMarkers
-        ? overlayMath.specialPoints.filter((p) => p.kind !== 'inflection_numeric' || mode1Overlays.showInflections)
+        ? overlayMath.specialPoints.filter(
+            (p) => p.kind !== 'inflection_numeric' || (mode1Overlays.showInflections && !frozenModel.hasTrig)
+          )
         : [];
       return [...m1Special, ...overlayMath.intersectionPoints];
     }
     return [...overlayMath.specialPoints, ...overlayMath.intersectionPoints];
-  }, [mode, mode1Overlays.showMarkers, mode1Overlays.showInflections, overlayMath]);
+  }, [mode, mode1Overlays.showMarkers, mode1Overlays.showInflections, frozenModel.hasTrig, overlayMath]);
 
   const activeSelectedPointIds = useMemo(() => {
     if (!selectedPick) return undefined;
@@ -255,7 +420,79 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     }
   }, [viewport, canvasSize.width, canvasSize.height, selectedPick]);
 
-  // Render Canvas2D
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  const sizeRef = useRef(canvasSize);
+  sizeRef.current = canvasSize;
+  const lockRef = useRef(axisOptions.lockAspectRatio);
+  lockRef.current = axisOptions.lockAspectRatio;
+  const themeRef = useRef(svgTheme);
+  themeRef.current = svgTheme;
+  const isEnRef = useRef(isEn);
+  isEnRef.current = isEn;
+
+  const paintCrosshair = useCallback((nextHover: PointerHoverState | null) => {
+    hoverRef.current = nextHover;
+    const chCanvas = crosshairCanvasRef.current;
+    if (chCanvas) {
+      const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+      const { width, height } = sizeRef.current;
+      const targetW = Math.round(width * dpr);
+      const targetH = Math.round(height * dpr);
+      if (chCanvas.width !== targetW || chCanvas.height !== targetH) {
+        chCanvas.width = targetW;
+        chCanvas.height = targetH;
+      }
+      const ctx = chCanvas.getContext('2d');
+      if (ctx) {
+        renderCrosshairOverlay({ ctx, width, height, dpr, theme: themeRef.current, hover: nextHover });
+      }
+    }
+    const labelEl = coordLabelRef.current;
+    if (labelEl) {
+      labelEl.textContent = nextHover
+        ? `x = ${formatCoord(nextHover.worldX)}, y = ${formatCoord(nextHover.worldY)}`
+        : isEnRef.current
+          ? 'Drag to pan · Scroll to zoom · Click a dot to inspect'
+          : 'Kéo để di chuyển · Cuộn để thu phóng · Bấm điểm để xem tọa độ';
+    }
+  }, []);
+
+  const scheduleViewportUpdate = useCallback((updater: (prev: GraphViewport) => GraphViewport) => {
+    const base = pendingViewportRef.current ?? viewportRef.current;
+    pendingViewportRef.current = updater(base);
+
+    if (!isInteractingRef.current) {
+      isInteractingRef.current = true;
+      setIsInteracting(true);
+    }
+    if (settleTimerRef.current !== null) {
+      clearTimeout(settleTimerRef.current);
+    }
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      isInteractingRef.current = false;
+      setIsInteracting(false);
+    }, 150);
+
+    if (vpRafRef.current === null) {
+      vpRafRef.current = window.requestAnimationFrame(() => {
+        vpRafRef.current = null;
+        const next = pendingViewportRef.current;
+        pendingViewportRef.current = null;
+        if (next) {
+          viewportRef.current = next;
+          setViewport(next);
+        }
+      });
+    }
+  }, []);
+
+  const isPeriodicActive =
+    (mode === 'sync' && frozenModel.isTruePeriodicTrig) ||
+    (mode === 'studio' && studioDrawables.some((d) => d.periodicMeta?.isTruePeriodicTrig));
+
+  // Main Canvas2D render (never depends on crosshair coordinates; only redraws labels on hoveredPointId change)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -268,34 +505,41 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const rafId = window.requestAnimationFrame(() => {
-      renderCoordinatePlane({ ctx, width: canvasSize.width, height: canvasSize.height, dpr, viewport, axisOptions, theme: svgTheme, hover });
-      renderPlotLayers({
-        ctx,
-        width: canvasSize.width,
-        height: canvasSize.height,
-        dpr,
-        viewport,
-        theme: svgTheme,
-        mode,
-        frozenModel,
-        mode1Overlays,
-        mode1Polylines,
-        studioDrawables,
-        studioSpecialPoints: mode === 'studio' ? overlayMath.specialPoints : undefined,
-        intersectionPoints: overlayMath.intersectionPoints,
-        selectedPointIds: activeSelectedPointIds,
-      });
+    renderCoordinatePlane({
+      ctx,
+      width: canvasSize.width,
+      height: canvasSize.height,
+      dpr,
+      viewport,
+      axisOptions,
+      theme: 'light',
+      hover: null,
+      periodicMode: isPeriodicActive,
     });
-    return () => window.cancelAnimationFrame(rafId);
-  }, [canvasSize, viewport, axisOptions, svgTheme, hover, mode, frozenModel, mode1Overlays, mode1Polylines, studioDrawables, overlayMath, activeSelectedPointIds]);
+    renderPlotLayers({
+      ctx,
+      width: canvasSize.width,
+      height: canvasSize.height,
+      dpr,
+      viewport,
+      theme: 'light',
+      mode,
+      frozenModel,
+      mode1Overlays,
+      mode1Polylines,
+      studioDrawables,
+      studioSpecialPoints: mode === 'studio' ? overlayMath.specialPoints : undefined,
+      intersectionPoints: overlayMath.intersectionPoints,
+      selectedPointIds: activeSelectedPointIds,
+      hoveredPointId,
+      locale,
+    });
+  }, [canvasSize, viewport, axisOptions, isPeriodicActive, mode, frozenModel, mode1Overlays, mode1Polylines, studioDrawables, overlayMath, activeSelectedPointIds, hoveredPointId, locale]);
 
-  const viewportRef = useRef(viewport);
-  viewportRef.current = viewport;
-  const sizeRef = useRef(canvasSize);
-  sizeRef.current = canvasSize;
-  const lockRef = useRef(axisOptions.lockAspectRatio);
-  lockRef.current = axisOptions.lockAspectRatio;
+  // Repaint crosshair overlay when theme or canvas size changes
+  useEffect(() => {
+    paintCrosshair(hoverRef.current);
+  }, [canvasSize, svgTheme, paintCrosshair]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -304,11 +548,15 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
       e.preventDefault();
       const rect = canvas.getBoundingClientRect();
       const factor = Math.exp(Math.max(-0.5, Math.min(0.5, e.deltaY * 0.0014)));
-      setViewport((prev) => zoomViewportAt(prev, factor, e.clientX - rect.left, e.clientY - rect.top, sizeRef.current.width, sizeRef.current.height, lockRef.current));
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      scheduleViewportUpdate((prev) =>
+        zoomViewportAt(prev, factor, sx, sy, sizeRef.current.width, sizeRef.current.height, lockRef.current)
+      );
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [scheduleViewportUpdate]);
 
   const handleResetView = useCallback(() => setViewport(createDefaultViewport(canvasSize.width, canvasSize.height)), [canvasSize.width, canvasSize.height]);
   const handleZoomBy = useCallback((factor: number) => {
@@ -326,6 +574,30 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
   };
 
   const handleFitView = useCallback(() => {
+    // True periodic trig functions open on [-3π, 3π] matching vtfs-mau-do-thi_5076a6ce.html
+    if (mode === 'sync' && frozenModel.isTruePeriodicTrig && frozenModel.evalY) {
+      let yHalf = 3;
+      if (frozenModel.periodicAsymptotes.length > 0) {
+        yHalf = 5;
+      } else {
+        const samples: number[] = [];
+        for (let i = 0; i <= 200; i++) {
+          const x = -3 * Math.PI + (6 * Math.PI * i) / 200;
+          const y = frozenModel.evalY(x);
+          if (Number.isFinite(y) && Math.abs(y) < 100) samples.push(y);
+        }
+        if (samples.length > 0) {
+          const maxAbs = Math.max(...samples.map(Math.abs));
+          yHalf = Math.max(2.5, Math.min(20, Math.ceil(maxAbs + 0.8)));
+        }
+      }
+      if (mode1Overlays.showLineM && Number.isFinite(mode1Overlays.mValue)) {
+        yHalf = Math.max(yHalf, Math.min(25, Math.abs(mode1Overlays.mValue) + 1.5));
+      }
+      setViewport({ xMin: -3 * Math.PI, xMax: 3 * Math.PI, yMin: -yHalf, yMax: yHalf });
+      return;
+    }
+
     const pts: FitPoint[] = [{ x: 0, y: 0 }];
 
     if (mode === 'sync') {
@@ -387,10 +659,10 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
       const cand: FitPoint[] = [];
 
       const activeEntries = studioCurves
-        .filter((c) => c.visible && studioParsedMap[c.id]?.ok && studioParsedMap[c.id].ast);
+        .filter((c) => c.visible && studioEffectiveParsedMap[c.id]?.ok && studioEffectiveParsedMap[c.id].ast);
 
       for (const c of activeEntries) {
-        const p = studioParsedMap[c.id];
+        const p = studioEffectiveParsedMap[c.id];
         if (!p.ast) continue;
         if (p.kind === 'explicit_y') {
           const ast = p.ast;
@@ -463,7 +735,7 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     }
 
     setViewport(computeFitViewport(pts, sizeRef.current.width, sizeRef.current.height, lockRef.current, { minSpan: 6, paddingRatio: 0.16 }));
-  }, [mode, frozenModel, mode1Overlays.showLineM, mode1Overlays.mValue, studioCurves, studioParsedMap, implicitMap, overlayMath]);
+  }, [mode, frozenModel, mode1Overlays.showLineM, mode1Overlays.mValue, studioCurves, studioEffectiveParsedMap, implicitMap, overlayMath]);
 
   // Auto-fit once when the synced Mode 1 model changes
   const lastFittedModelKeyRef = useRef<string | null>(null);
@@ -488,7 +760,8 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     studioDrawables,
     studioSpecialPoints: mode === 'studio' ? overlayMath.specialPoints : undefined,
     intersectionPoints: overlayMath.intersectionPoints,
-  }), [canvasSize.width, canvasSize.height, viewport, axisOptions, svgTheme, mode, frozenModel, mode1Overlays, mode1Polylines, studioDrawables, overlayMath]);
+    locale,
+  }), [canvasSize.width, canvasSize.height, viewport, axisOptions, svgTheme, mode, frozenModel, mode1Overlays, mode1Polylines, studioDrawables, overlayMath, locale]);
 
   const subdivisionWarning = useMemo(() => {
     if (axisOptions.gridDivision <= 1 && !axisOptions.showGrid) return null;
@@ -525,8 +798,18 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchesRef.current.size === 2) {
+        const pts = Array.from(activeTouchesRef.current.values());
+        lastPinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        dragRef.current = null;
+        return;
+      }
+    }
+    if (e.button !== 0 && e.pointerType !== 'touch') return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.focus({ preventScroll: true });
     dragRef.current = {
       active: true,
       pointerId: e.pointerId,
@@ -541,6 +824,23 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchesRef.current.size === 2) {
+        const pts = Array.from(activeTouchesRef.current.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const cx = (pts[0].x + pts[1].x) * 0.5 - rect.left;
+        const cy = (pts[0].y + pts[1].y) * 0.5 - rect.top;
+        if (lastPinchDistRef.current && dist > 10) {
+          const factor = lastPinchDistRef.current / dist;
+          scheduleViewportUpdate((prev) =>
+            zoomViewportAt(prev, factor, cx, cy, sizeRef.current.width, sizeRef.current.height, lockRef.current)
+          );
+        }
+        lastPinchDistRef.current = dist;
+        return;
+      }
+    }
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     if (dragRef.current?.active && dragRef.current.pointerId === e.pointerId) {
@@ -553,26 +853,41 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
         const dy = e.clientY - dragRef.current.lastY;
         dragRef.current.lastX = e.clientX;
         dragRef.current.lastY = e.clientY;
-        setHoverOnPoint(false);
-        setViewport((prev) => {
-          const next = panViewport(prev, dx, dy, canvasSize.width, canvasSize.height);
-          const w = screenToWorld(sx, sy, next, canvasSize.width, canvasSize.height);
-          setHover({ screenX: sx, screenY: sy, worldX: w.x, worldY: w.y });
-          return next;
-        });
+        if (hoverOnPointRef.current) {
+          hoverOnPointRef.current = false;
+          setHoverOnPoint(false);
+        }
+        const refVp = pendingViewportRef.current ?? viewportRef.current;
+        const nextPreview = panViewport(refVp, dx, dy, sizeRef.current.width, sizeRef.current.height);
+        const w = screenToWorld(sx, sy, nextPreview, sizeRef.current.width, sizeRef.current.height);
+        paintCrosshair({ screenX: sx, screenY: sy, worldX: w.x, worldY: w.y });
+        scheduleViewportUpdate((prev) => panViewport(prev, dx, dy, sizeRef.current.width, sizeRef.current.height));
       } else {
         dragRef.current.lastX = e.clientX;
         dragRef.current.lastY = e.clientY;
       }
       return;
     }
-    const w = screenToWorld(sx, sy, viewportRef.current, canvasSize.width, canvasSize.height);
-    setHover({ screenX: sx, screenY: sy, worldX: w.x, worldY: w.y });
-    const nearby = findNearbyPoints(sx, sy, 12, viewportRef.current);
-    setHoverOnPoint(nearby.length > 0);
+    const w = screenToWorld(sx, sy, viewportRef.current, sizeRef.current.width, sizeRef.current.height);
+    paintCrosshair({ screenX: sx, screenY: sy, worldX: w.x, worldY: w.y });
+    const nearby = findNearbyPoints(sx, sy, 14, viewportRef.current);
+    const onPt = nearby.length > 0;
+    const nextHoverId = onPt ? nearby[0].pt.id : null;
+    if (onPt !== hoverOnPointRef.current) {
+      hoverOnPointRef.current = onPt;
+      setHoverOnPoint(onPt);
+    }
+    if (nextHoverId !== hoveredPointIdRef.current) {
+      hoveredPointIdRef.current = nextHoverId;
+      setHoveredPointId(nextHoverId);
+    }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.delete(e.pointerId);
+      if (activeTouchesRef.current.size < 2) lastPinchDistRef.current = null;
+    }
     const drag = dragRef.current;
     if (drag?.pointerId === e.pointerId) {
       dragRef.current = null;
@@ -598,8 +913,20 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
     }
   };
 
+  const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    const stepPx = e.shiftKey ? 120 : 48;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); scheduleViewportUpdate((p) => panViewport(p, stepPx, 0, sizeRef.current.width, sizeRef.current.height)); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); scheduleViewportUpdate((p) => panViewport(p, -stepPx, 0, sizeRef.current.width, sizeRef.current.height)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); scheduleViewportUpdate((p) => panViewport(p, 0, stepPx, sizeRef.current.width, sizeRef.current.height)); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); scheduleViewportUpdate((p) => panViewport(p, 0, -stepPx, sizeRef.current.width, sizeRef.current.height)); }
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); handleZoomBy(0.8); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); handleZoomBy(1.25); }
+    else if (e.key === 'r' || e.key === 'R' || e.key === '0') { e.preventDefault(); handleResetView(); }
+    else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); handleFitView(); }
+  };
+
   return (
-    <div className="p-4 space-y-3">
+    <div className="flex flex-col">
       <GraphToolbar
         mode={mode}
         onChangeMode={setMode}
@@ -621,36 +948,52 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
         <Mode1OverlayBar frozenModel={frozenModel} overlays={mode1Overlays} onChange={setMode1Overlays} mRange={mRange} locale={locale} />
       )}
 
-      <div className="flex flex-col lg:flex-row gap-3">
+      <div className="flex flex-col lg:flex-row">
         {mode === 'studio' && (
           <StudioSidebar curves={studioCurves} parsedMap={studioParsedMap} onChangeCurves={setStudioCurves} locale={locale} />
         )}
 
         <div
           ref={containerRef}
-          className={`relative h-[480px] flex-1 min-w-0 overflow-hidden rounded-md border select-none ${
-            svgTheme === 'dark' ? 'border-slate-800 bg-[#090d16]' : 'border-slate-300 bg-white'
-          }`}
+          className="relative h-[480px] flex-1 min-w-0 overflow-hidden select-none bg-white"
         >
           <canvas
             ref={canvasRef}
+            tabIndex={0}
+            aria-label={isEn ? 'Interactive function graph' : 'Đồ thị hàm số tương tác'}
+            onKeyDown={handleCanvasKeyDown}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
-            onPointerLeave={() => { setHover(null); setHoverOnPoint(false); }}
+            onPointerLeave={() => {
+              paintCrosshair(null);
+              if (hoverOnPointRef.current) {
+                hoverOnPointRef.current = false;
+                setHoverOnPoint(false);
+              }
+              if (hoveredPointIdRef.current !== null) {
+                hoveredPointIdRef.current = null;
+                setHoveredPointId(null);
+              }
+            }}
             onDoubleClick={handleResetView}
-            className={`block h-full w-full touch-none ${
+            className={`block h-full w-full touch-none outline-none focus-visible:ring-2 focus-visible:ring-[#8e44c9]/40 ${
               hoverOnPoint ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
             }`}
+          />
+          <canvas
+            ref={crosshairCanvasRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 block h-full w-full"
           />
 
           {subdivisionWarning && (
             <div
               role="status"
-              className={`pointer-events-none absolute right-2.5 top-2.5 max-w-[300px] rounded border px-2.5 py-1 text-[10.5px] leading-snug ${
+              className={`pointer-events-none absolute right-2.5 top-2.5 max-w-[300px] rounded-[6px] border px-2.5 py-1 text-[10.5px] leading-snug ${
                 svgTheme === 'dark'
-                  ? 'border-amber-500/40 bg-slate-950/90 text-amber-200'
+                  ? 'border-[#E0B46A]/35 bg-[#15181D]/95 text-[#E0B46A]'
                   : 'border-amber-500/60 bg-amber-50/95 text-amber-900'
               }`}
             >
@@ -683,14 +1026,31 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
             />
           )}
 
-          <div
-            className={`pointer-events-none absolute bottom-2.5 left-2.5 rounded border px-2.5 py-1 font-mono text-[11px] tabular-nums ${
-              svgTheme === 'dark' ? 'border-slate-700/80 bg-slate-950/90 text-slate-200' : 'border-slate-300 bg-white/90 text-slate-800'
-            }`}
-          >
-            {hover ? `x = ${formatCoord(hover.worldX)}, y = ${formatCoord(hover.worldY)}` : isEn ? 'Drag to pan · Scroll to zoom · Click a dot to inspect' : 'Kéo để di chuyển · Cuộn để thu phóng · Bấm điểm để xem tọa độ'}
-          </div>
+          {isPeriodicActive && (
+            <div
+              style={{ fontFamily: '"Times New Roman", Times, serif' }}
+              className="pointer-events-none absolute left-2 top-2 rounded-[6px] border border-zinc-200 bg-white/92 px-2.5 py-0.5 text-[12px] text-zinc-900"
+            >
+              <span className="font-semibold text-[#8e44c9]">{isEn ? 'Purple' : 'Tím'}</span>
+              {isEn ? ': y = f(x) · ' : ': đồ thị y = f(x) · '}
+              <span className="font-semibold text-[#2176c7]">{isEn ? 'Dashed blue' : 'Xanh đứt'}</span>
+              {isEn ? ': each period · ' : ': từng chu kỳ · '}
+              <span className="font-semibold text-[#f57c00]">{isEn ? 'Dashed orange' : 'Cam đứt'}</span>
+              {isEn ? ': asymptotes' : ': tiệm cận'}
+            </div>
+          )}
         </div>
+      </div>
+
+      {/* Slim white footer strip below canvas so coordinate readout & guide never cover k = ±n labels */}
+      <div
+        ref={coordLabelRef}
+        style={{ fontFamily: '"Times New Roman", Times, serif' }}
+        className="border-t border-zinc-200 bg-white px-3.5 py-1 text-[12.5px] text-zinc-700"
+      >
+        {isEn
+          ? 'Drag to pan · Scroll/pinch to zoom · Click a dot to inspect · Arrows/+/−/R/F'
+          : 'Kéo để di chuyển · Cuộn/chụm để thu phóng · Bấm điểm để xem tọa độ · Phím mũi tên/+/−/R/F'}
       </div>
 
       {/* Intersection summary, outside-viewport warning, and honest math notices */}
@@ -705,14 +1065,14 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
         if (!showIxSummary && overlayMath.notices.length === 0) return null;
         return (
           <div
-            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-1.5 text-[11.5px] ${
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-1.5 text-[11.5px] ${
               svgTheme === 'dark'
-                ? 'border-slate-800 bg-slate-950/70 text-slate-300'
-                : 'border-slate-200 bg-slate-50 text-slate-700'
+                ? 'border-white/[0.08] bg-[#15181D] text-[#9BA3B0]'
+                : 'border-zinc-200 bg-zinc-50 text-zinc-700'
             }`}
           >
             {showIxSummary && (
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                 <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
                 <span>
                   {isEn

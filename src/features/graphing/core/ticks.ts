@@ -81,6 +81,25 @@ function formatPiTick(k: number, num: number, den: number): string {
   return d === 1 ? `${sign}${coeff}π` : `${sign}${coeff}π/${d}`;
 }
 
+/** Formats n·π/d with reduced gcd, matching the periodic graph reference */
+export function piText(n: number, d: number): string {
+  const g = gcdInt(Math.round(n), Math.round(d));
+  const rn = Math.round(n) / g;
+  const rd = Math.round(d) / g;
+  if (rn === 0) return '';
+  const absN = Math.abs(rn);
+  const t = (absN === 1 ? '' : String(absN)) + 'π' + (rd > 1 ? '/' + rd : '');
+  return (rn < 0 ? '−' : '') + t;
+}
+
+/** Selects π-fraction tick denominator from [12, 6, 4, 3, 2, 1, 0.5, 0.25] ensuring >= 55px spacing */
+export function pickPeriodicPiStep(xMin: number, xMax: number, widthPx: number): { den: number; step: number } {
+  const span = Math.max(1e-9, xMax - xMin);
+  const candidates = [12, 6, 4, 3, 2, 1, 0.5, 0.25];
+  const den = candidates.find((d) => ((Math.PI / d) / span) * widthPx >= 55) ?? 0.125;
+  return { den, step: Math.PI / den };
+}
+
 export function generateAxisTicks(
   min: number,
   max: number,

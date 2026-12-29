@@ -2255,7 +2255,18 @@ export function analyzeFunctionVTFs(
       }
 
       // Inflection check via f'' sign change on left/right probes
-      if (pt.fPrimeExists && leftIv?.inDomain && rightIv?.inDomain) {
+      // Skip inflection classification completely for any expression containing trig/inverse-trig in its AST.
+      const astHasTrig = ((root: ASTNode): boolean => {
+        const TRIG_SET = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'asin', 'acos', 'atan', 'acot']);
+        const walk = (n: ASTNode): boolean => {
+          if (n.type === 'unary') return TRIG_SET.has(n.fn) || walk(n.arg);
+          if (n.type === 'nthroot') return walk(n.arg);
+          if (n.type === 'binary') return walk(n.left) || walk(n.right);
+          return false;
+        };
+        return walk(root);
+      })(ast);
+      if (!astHasTrig && pt.fPrimeExists && leftIv?.inDomain && rightIv?.inDomain) {
         const d2L = evalAstDecimal(secondDerivInfo.ast, xDec.sub(1e-3), Cls);
         const d2R = evalAstDecimal(secondDerivInfo.ast, xDec.add(1e-3), Cls);
         if (d2L.ok && d2R.ok && d2L.value && d2R.value) {

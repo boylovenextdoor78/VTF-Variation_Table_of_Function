@@ -74,15 +74,16 @@ export function GraphToolbar({
   }, [divMenuOpen]);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2.5">
-      <div className="flex items-center rounded-md border border-slate-800 bg-slate-950 p-0.5">
+    <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-2 border-b border-zinc-200 bg-white px-4 py-2 text-zinc-900">
+      {/* Mode switcher */}
+      <div className="flex items-center rounded-[6px] border border-zinc-200 bg-zinc-100 p-0.5">
         <button
           type="button"
           onClick={() => onChangeMode('sync')}
-          className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1.5 rounded-[4px] px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
             mode === 'sync'
-              ? 'bg-cyan-600/25 text-cyan-100'
-              : 'text-slate-400 hover:text-slate-200'
+              ? 'bg-white text-zinc-900 shadow-xs'
+              : 'text-zinc-600 hover:text-zinc-900'
           }`}
         >
           <Compass className="h-3.5 w-3.5" aria-hidden="true" />
@@ -91,10 +92,10 @@ export function GraphToolbar({
         <button
           type="button"
           onClick={() => onChangeMode('studio')}
-          className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1.5 rounded-[4px] px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
             mode === 'studio'
-              ? 'bg-emerald-600/25 text-emerald-100'
-              : 'text-slate-400 hover:text-slate-200'
+              ? 'bg-white text-zinc-900 shadow-xs'
+              : 'text-zinc-600 hover:text-zinc-900'
           }`}
         >
           <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -102,55 +103,56 @@ export function GraphToolbar({
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <div className="flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-950 px-1 py-0.5">
-          <button
-            type="button"
-            onClick={onZoomIn}
-            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            title={isEn ? 'Zoom in' : 'Phóng to'}
-            aria-label={isEn ? 'Zoom in' : 'Phóng to'}
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onZoomOut}
-            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            title={isEn ? 'Zoom out' : 'Thu nhỏ'}
-            aria-label={isEn ? 'Zoom out' : 'Thu nhỏ'}
-          >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onFitView}
-            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-cyan-200 hover:bg-slate-800 hover:text-white whitespace-nowrap shrink-0"
-            title={isEn ? 'Auto-fit axes, extrema, endpoints and intersections' : 'Tự vừa khung để thấy trục, cực trị, đầu mút và giao điểm'}
-          >
-            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-            {isEn ? 'Fit' : 'Vừa khung'}
-          </button>
-          <button
-            type="button"
-            onClick={onResetView}
-            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            {isEn ? 'Reset' : 'Đặt lại'}
-          </button>
-        </div>
+      {/* Slim tool strip separated by hairline vertical dividers */}
+      <div className="flex flex-wrap items-center gap-0.5">
+        <button
+          type="button"
+          onClick={onZoomIn}
+          className="rounded-[6px] p-1.5 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+          title={isEn ? 'Zoom in' : 'Phóng to'}
+          aria-label={isEn ? 'Zoom in' : 'Phóng to'}
+        >
+          <ZoomIn className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onZoomOut}
+          className="rounded-[6px] p-1.5 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+          title={isEn ? 'Zoom out' : 'Thu nhỏ'}
+          aria-label={isEn ? 'Zoom out' : 'Thu nhỏ'}
+        >
+          <ZoomOut className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onFitView}
+          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-sky-700 hover:bg-sky-50 hover:text-sky-900 whitespace-nowrap shrink-0"
+          title={isEn ? 'Auto-fit axes, extrema, endpoints and intersections' : 'Tự vừa khung để thấy trục, cực trị, đầu mút và giao điểm'}
+        >
+          <Maximize2 className="h-3 w-3" aria-hidden="true" />
+          {isEn ? 'Fit' : 'Vừa khung'}
+        </button>
+        <button
+          type="button"
+          onClick={onResetView}
+          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 whitespace-nowrap shrink-0"
+        >
+          <RotateCcw className="h-3 w-3" aria-hidden="true" />
+          {isEn ? 'Reset' : 'Đặt lại'}
+        </button>
+
+        <span className="mx-1 h-4 w-px bg-zinc-200 hidden sm:inline-block" aria-hidden="true" />
 
         <button
           type="button"
           onClick={() => onToggleOption('showGrid')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
             axisOptions.showGrid
-              ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-              : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+              ? 'bg-sky-50 text-sky-800 border border-sky-200'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-transparent'
           }`}
         >
-          <Grid3X3 className="h-3.5 w-3.5" aria-hidden="true" />
+          <Grid3X3 className="h-3 w-3" aria-hidden="true" />
           {isEn ? 'Grid' : 'Lưới'}
         </button>
 
@@ -160,23 +162,23 @@ export function GraphToolbar({
             onClick={() => setDivMenuOpen((o) => !o)}
             aria-haspopup="menu"
             aria-expanded={divMenuOpen}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
               axisOptions.gridDivision > 1
-                ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                : 'border-slate-800 bg-slate-950 text-slate-300 hover:text-white'
+                ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-transparent'
             }`}
             title={isEn ? 'Subdivisions per unit on both axes' : 'Số phần chia trên mỗi đơn vị (cả hai trục)'}
           >
-            <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
+            <Ruler className="h-3 w-3" aria-hidden="true" />
             <span>{isEn ? 'Grid div' : 'Chia ô'}: 1:{axisOptions.gridDivision}</span>
-            <ChevronDown className="h-3 w-3 opacity-75" aria-hidden="true" />
+            <ChevronDown className="h-3 w-3 opacity-70" aria-hidden="true" />
           </button>
 
           {divMenuOpen && (
             <div
               role="menu"
               aria-label={isEn ? 'Grid subdivisions' : 'Chọn mức chia ô'}
-              className="absolute left-0 top-full z-30 mt-1 w-40 rounded-md border border-slate-700 bg-[#0b1120] p-1 shadow-xl"
+              className="absolute left-0 top-full z-30 mt-1 w-40 rounded-[10px] border border-zinc-200 bg-white p-1 shadow-md"
             >
               {GRID_DIVISIONS.map((div) => {
                 const active = axisOptions.gridDivision === div;
@@ -190,14 +192,14 @@ export function GraphToolbar({
                       onChangeGridDivision(div);
                       setDivMenuOpen(false);
                     }}
-                    className={`flex w-full items-center justify-between rounded px-2.5 py-1.5 text-xs transition-colors ${
+                    className={`flex w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-xs transition-colors ${
                       active
-                        ? 'bg-cyan-500/20 font-semibold text-cyan-200'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        ? 'bg-sky-50 font-semibold text-sky-800'
+                        : 'text-zinc-800 hover:bg-zinc-100'
                     }`}
                   >
-                    <span className="font-mono">1:{div}</span>
-                    <span className="text-[10.5px] text-slate-400">
+                    <span className="font-mono tabular-nums">1:{div}</span>
+                    <span className="text-[10.5px] text-zinc-500">
                       {div === 1
                         ? isEn ? '1 unit' : '1 đơn vị'
                         : isEn ? `${div} parts` : `${div} phần`}
@@ -212,24 +214,24 @@ export function GraphToolbar({
         <button
           type="button"
           onClick={() => onToggleOption('lockAspectRatio')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
             axisOptions.lockAspectRatio
-              ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-              : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+              ? 'bg-sky-50 text-sky-800 border border-sky-200'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-transparent'
           }`}
           title={isEn ? 'Keep x and y scales equal' : 'Giữ hai trục Ox và Oy cùng tỉ lệ đơn vị'}
         >
-          {axisOptions.lockAspectRatio ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+          {axisOptions.lockAspectRatio ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
           {isEn ? 'Lock axis ratio' : 'Khóa tỉ lệ trục'}
         </button>
 
         <button
           type="button"
           onClick={() => onToggleOption('trigTicks')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center rounded-[6px] px-2 py-1 text-[11.5px] font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
             axisOptions.trigTicks
-              ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-              : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+              ? 'bg-sky-50 text-sky-800 border border-sky-200'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-transparent'
           }`}
           title={isEn ? 'Use π fractions on Ox' : 'Chia vạch Ox theo bội số π'}
         >
@@ -239,38 +241,40 @@ export function GraphToolbar({
         <button
           type="button"
           onClick={() => onToggleOption('showLabels')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
             axisOptions.showLabels
-              ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-              : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+              ? 'bg-sky-50 text-sky-800 border border-sky-200'
+              : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-transparent'
           }`}
         >
-          <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+          <Tag className="h-3 w-3" aria-hidden="true" />
           {isEn ? 'Labels' : 'Nhãn số'}
         </button>
+
+        <span className="mx-1 h-4 w-px bg-zinc-200 hidden sm:inline-block" aria-hidden="true" />
 
         <button
           type="button"
           onClick={onExportSvg}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/50 hover:text-white whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1 rounded-[6px] border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-medium text-zinc-800 hover:border-zinc-300 hover:bg-zinc-100 whitespace-nowrap shrink-0"
         >
-          <FileCode className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+          <FileCode className="h-3 w-3 text-sky-700" aria-hidden="true" />
           SVG
         </button>
 
-        <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-800/80 shrink-0">
+        <div className="inline-flex items-center rounded-[6px] border border-zinc-200 bg-zinc-50 ml-1 shrink-0 overflow-hidden">
           <button
             type="button"
             onClick={onExportPng}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:text-white whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium text-zinc-800 hover:bg-zinc-100 whitespace-nowrap"
           >
-            <ImageIcon className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            <ImageIcon className="h-3 w-3 text-zinc-600" aria-hidden="true" />
             PNG
           </button>
           <button
             type="button"
             onClick={onTogglePngScale}
-            className="border-l border-slate-700 px-2 py-1.5 font-mono text-xs text-slate-400 hover:text-white whitespace-nowrap"
+            className="border-l border-zinc-200 px-1.5 py-1 font-mono text-[11px] tabular-nums text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 whitespace-nowrap"
           >
             {pngScale}x
           </button>

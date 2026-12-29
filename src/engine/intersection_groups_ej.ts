@@ -25,10 +25,16 @@ import {
   compileInnerU,
   dedupeBigD,
   dedupeXRoots,
+  formatIntervalNotation,
   formatRootCountSummary,
+  formatShort6,
   formatThreshold25,
+  getModelPeriodicInfo,
+  getNaturalDomainSpans,
+  intersectDomainWithInterval,
   isInSpans,
   isNumOk,
+  LevelSetRoot,
   MATH_HI,
   MATH_LO,
   parseBigDSafe,
@@ -40,7 +46,8 @@ import {
   uniqSortedBigD,
   uniqSortedNums,
 } from './intersection_groups_ad';
-import { MathematicalDataModel, VTFsLocale } from './types';
+import { compileParametricExpression } from './intersection_engine';
+import { DomainInterval, MathematicalDataModel, VTFsLocale } from './types';
 
 export type AllIntersectionGroupId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J';
 
@@ -55,13 +62,18 @@ export type ExtendedCaseId =
   | 'H_exact_k'
   | 'I_ineq'
   | 'J_extrema_abs_fx_plus_m'
-  | 'J_extrema_f_abs_x_plus_m';
+  | 'J_extrema_f_abs_x_plus_m'
+  | 'J_extrema_abs_f_abs_x_plus_m'
+  | 'J_extrema_f_abs_x_minus_a_plus_m'
+  | 'J_extrema_abs_f_u_plus_m';
 
 export type AnyCaseId = AdvancedCaseMeta['id'] | ExtendedCaseId;
 
-export type RootScope = 'all' | 'pos' | 'neg' | 'interval';
+export type RootScope = 'all' | 'pos' | 'neg' | 'interval' | 'pos_neg_combo';
+export type RootCountComparator = 'exact' | 'at_least' | 'at_most';
 export type IneqOp = '>=' | '>' | '<=' | '<';
 export type IneqQuantifier = 'forall' | 'exists';
+export type IneqRhsMode = 'm' | 'g_of_m';
 export type TangentMode = 'at_x0' | 'slope_m';
 
 export interface ExtendedCaseMeta {
@@ -192,6 +204,31 @@ export const EXTENDED_INTERSECTION_CASES: ExtendedCaseMeta[] = [
     labelEn: 'Extrema count of f(|x|) + m',
     keywords: 'so cuc tri f(|x|)+m j',
   },
+  {
+    id: 'J_extrema_abs_f_abs_x_plus_m',
+    group: 'J',
+    formula: 'Cực trị của |f(|x|) + m|',
+    labelVi: 'Số cực trị của y = |f(|x|) + m| theo m',
+    labelEn: 'Extrema count of |f(|x|) + m|',
+    keywords: 'so cuc tri |f(|x|)+m| kep j',
+  },
+  {
+    id: 'J_extrema_f_abs_x_minus_a_plus_m',
+    group: 'J',
+    formula: 'Cực trị của f(|x − a|) + m',
+    labelVi: 'Số cực trị của y = f(|x − a|) + m',
+    labelEn: 'Extrema count of f(|x − a|) + m',
+    keywords: 'so cuc tri f(|x-a|)+m tinh tien j',
+  },
+  {
+    id: 'J_extrema_abs_f_u_plus_m',
+    group: 'J',
+    formula: 'Cực trị của |f(u(x)) + m|',
+    labelVi: 'Số cực trị của y = |f(u(x)) + m| theo m',
+    labelEn: 'Extrema count of |f(u(x)) + m|',
+    keywords: 'so cuc tri ham hop |f(u(x))+m| j',
+    needsU: true,
+  },
 ];
 
 export interface ExtendedCaseParams extends AdvancedCaseParams {
@@ -204,9 +241,19 @@ export interface ExtendedCaseParams extends AdvancedCaseParams {
   isolateBExpr: string;
   intervalA: number;
   intervalB: number;
+  intervalAInclusive?: boolean;
+  intervalBInclusive?: boolean;
+  intervalAInf?: boolean;
+  intervalBInf?: boolean;
   rootScope: RootScope;
+  rootComparator?: RootCountComparator;
+  rootTargetK?: number;
+  comboPosCount?: number;
+  comboNegCount?: number;
+  countMultiplicity?: boolean;
   ineqOp: IneqOp;
   ineqQuantifier: IneqQuantifier;
+  ineqRhsMode?: IneqRhsMode;
 }
 
 export interface ExtendedSolveResult extends Omit<AdvancedSolveResult, 'caseId'> {
@@ -222,6 +269,14 @@ export interface ExtendedSolveResult extends Omit<AdvancedSolveResult, 'caseId'>
   extraNotes?: string[];
   /** Highlight condition label for discussion rows (Group H/I) */
   conditionResultText?: string;
+  /** Step-by-step solution (copyable as LaTeX) */
+  stepsText?: string[];
+  stepsLatex?: string[];
+  /** Exact inequality summary (e.g. "m < 2") */
+  ineqConditionText?: string;
+  /** Whether min/max are attained (vs inf/sup) */
+  minAttained?: boolean;
+  maxAttained?: boolean;
 }
 
 function isExtendedCaseId(id: string): id is ExtendedCaseId {
@@ -250,18 +305,29 @@ function evalDerivNum(fNum: (x: number) => number, x: number): number {
 }
 
 function filterByScope(
-  roots: Array<{ xDec: BigDValue; exact: boolean }>,
+  roots: LevelSetRoot[],
   scope: RootScope,
   lo: number,
-  hi: number
-): Array<{ xDec: BigDValue; exact: boolean }> {
+  hi: number,
+  loIncl = true,
+  hiIncl = true
+): LevelSetRoot[] {
   return roots.filter((r) => {
     const x = r.xDec.toNumber();
     if (scope === 'pos') return x > 1e-12;
     if (scope === 'neg') return x < -1e-12;
-    if (scope === 'interval') return x >= lo - 1e-11 && x <= hi + 1e-11;
+    if (scope === 'interval') {
+      const okL = Number.isFinite(lo) ? (loIncl ? x >= lo - 1e-10 : x > lo + 1e-10) : true;
+      const okR = Number.isFinite(hi) ? (hiIncl ? x <= hi + 1e-10 : x < hi - 1e-10) : true;
+      return okL && okR;
+    }
     return true;
   });
+}
+
+function effectiveRootCount(roots: LevelSetRoot[], countMult: boolean): number {
+  if (!countMult) return roots.length;
+  return roots.reduce((acc, r) => acc + Math.max(1, r.multiplicity ?? 1), 0);
 }
 
 function countLocalExtremaNum(
@@ -381,7 +447,8 @@ export function solveExtendedCaseEJ(
 
   const fAst = model.ast;
   const fNumRaw = compileEngineAstFloat64(fAst);
-  const spans = model.effectiveDomainIntervals;
+  const spans = getNaturalDomainSpans(model);
+  const perInfo = getModelPeriodicInfo(model);
   const fNum = (x: number) => (spans.length > 0 && !isInSpans(x, spans) ? NaN : fNumRaw(x));
   const fDec = (x: BigDValue): BigDValue | null => {
     if (spans.length > 0 && !isInSpans(x.toNumber(), spans)) return null;
@@ -395,11 +462,45 @@ export function solveExtendedCaseEJ(
   const nVal = Number.isFinite(params.nVal) ? params.nVal : 0;
   const x0Val = Number.isFinite(params.x0Val) ? params.x0Val : 0;
   const y0Val = Number.isFinite(params.y0Val) ? params.y0Val : 0;
-  const intLo = Math.min(params.intervalA, params.intervalB);
-  const intHi = Math.max(params.intervalA, params.intervalB);
+
+  const rawLo = params.intervalAInf ? -Infinity : params.intervalA;
+  const rawHi = params.intervalBInf ? Infinity : params.intervalB;
+  const intLo = Math.min(rawLo, rawHi);
+  const intHi = Math.max(rawLo, rawHi);
+  const intLoIncl =
+    !Number.isFinite(intLo)
+      ? false
+      : rawLo <= rawHi
+        ? params.intervalAInclusive ?? true
+        : params.intervalBInclusive ?? true;
+  const intHiIncl =
+    !Number.isFinite(intHi)
+      ? false
+      : rawLo <= rawHi
+        ? params.intervalBInclusive ?? true
+        : params.intervalAInclusive ?? true;
+  const intLabel = formatIntervalNotation(intLo, intHi, intLoIncl, intHiIncl, locale);
+
+  const solveOptsBase = (extra?: {
+    xMin?: number;
+    xMax?: number;
+    loInclusive?: boolean;
+    hiInclusive?: boolean;
+    hintXs?: number[];
+    domainSpans?: DomainInterval[];
+  }) => ({
+    domainSpans: extra?.domainSpans ?? spans,
+    hintXs: extra?.hintXs ?? critXs,
+    xMin: extra?.xMin,
+    xMax: extra?.xMax,
+    loInclusive: extra?.loInclusive,
+    hiInclusive: extra?.hiInclusive,
+    periodicT: perInfo.isPeriodic ? perInfo.period : undefined,
+    periodicText: perInfo.isPeriodic ? perInfo.periodText : undefined,
+  });
 
   const wrapRoots = (
-    list: Array<{ xDec: BigDValue; exact: boolean }>,
+    list: LevelSetRoot[],
     yFn: (x: number) => number
   ): ResolvedXRoot[] =>
     list.map((item) => {
@@ -412,165 +513,362 @@ export function solveExtendedCaseEJ(
       };
     });
 
-  // Check if model has any pole/discontinuity inside [lo, hi]
-  const hasPoleInInterval = (lo: number, hi: number): boolean => {
+  // Evaluate exact one-sided limit of f as x -> x0 from side (+1 right, -1 left)
+  const evalOneSidedLimitAt = (x0: number, side: 1 | -1): { val: number; dec: BigDValue | null; isInf: 'pos' | 'neg' | null } => {
+    // Check variation table criticalPoints first (exact symbolic limits!)
     for (const pt of model.criticalPoints) {
       if (pt.isInfinity) continue;
-      if (pt.xNumeric >= lo - 1e-9 && pt.xNumeric <= hi + 1e-9 && !pt.fExists) {
-        return true;
+      if (Math.abs(pt.xNumeric - x0) < 1e-9) {
+        const lim = side === 1 ? pt.rightLimit : pt.leftLimit;
+        if (lim) {
+          if (lim.kind === 'pos_inf') return { val: Infinity, dec: null, isInf: 'pos' };
+          if (lim.kind === 'neg_inf') return { val: -Infinity, dec: null, isInf: 'neg' };
+          if (lim.kind === 'finite' && typeof lim.numeric === 'number') {
+            const d = parseBigDSafe(lim.decimalStr) ?? parseBigDSafe(lim.numeric);
+            return { val: lim.numeric, dec: d, isInf: null };
+          }
+        }
       }
     }
-    return false;
+    // High-precision probe approaching x0 from `side`
+    const hs = [1e-4, 1e-6, 1e-8, 1e-10];
+    let prev: BigDValue | null = null;
+    for (const h of hs) {
+      const xTry = new BigD(x0).plus(side * h);
+      const yTry = evalEngineAstDecimal(fAst, xTry);
+      if (!isBigDFiniteReasonable(yTry)) continue;
+      if (prev && yTry.minus(prev).abs().lt('1e-5')) {
+        return { val: yTry.toNumber(), dec: yTry, isInf: null };
+      }
+      if (prev && yTry.abs().gt(prev.abs().times(8)) && yTry.abs().gt(100)) {
+        return { val: yTry.gt(0) ? Infinity : -Infinity, dec: null, isInf: yTry.gt(0) ? 'pos' : 'neg' };
+      }
+      prev = yTry;
+    }
+    if (prev) return { val: prev.toNumber(), dec: prev, isInf: null };
+    return { val: NaN, dec: null, isInf: null };
   };
 
-  // Helper to compute min and max of f on [lo, hi] (including critical points & endpoints)
-  const getExtremaOnInterval = (lo: number, hi: number) => {
-    const samplePts: number[] = [];
-    const evalY = (x: number) => {
-      const v = fNum(x);
-      return isNumOk(v) ? v : NaN;
-    };
-    const isUnbounded = hasPoleInInterval(lo, hi);
+  /**
+   * Computes exact inf/sup AND whether they are attained (min vs inf, max vs sup)
+   * on `D ∩ interval`, properly accounting for open bounds, ±∞, and removable holes
+   * (e.g. (x²−1)/(x−1) on [0; 1] has sup = 2 NOT attained -> maxAttained = false!).
+   */
+  const getExtremaOnInterval = (
+    lo: number,
+    hi: number,
+    loIncl = true,
+    hiIncl = true
+  ) => {
+    const subSpans = intersectDomainWithInterval(spans, lo, hi, loIncl, hiIncl);
+    if (subSpans.length === 0) {
+      return {
+        anyValid: false,
+        hitsPole: true,
+        hasExcludedInside: true,
+        minVal: NaN,
+        maxVal: NaN,
+        minValDec: null as BigDValue | null,
+        maxValDec: null as BigDValue | null,
+        minAttained: false,
+        maxAttained: false,
+        minX: NaN,
+        maxX: NaN,
+        ya: NaN,
+        yb: NaN,
+        yaDec: null as BigDValue | null,
+        ybDec: null as BigDValue | null,
+      };
+    }
+
+    const isFullInterval =
+      subSpans.length === 1 &&
+      Math.abs(subSpans[0].left.numeric - lo) < 1e-11 &&
+      Math.abs(subSpans[0].right.numeric - hi) < 1e-11 &&
+      subSpans[0].left.inclusive === loIncl &&
+      subSpans[0].right.inclusive === hiIncl;
+    let hasExcludedInside = !isFullInterval;
+
+    // Track inf/sup with attainment flags!
     let minVal = Infinity;
     let maxVal = -Infinity;
-    let minX = lo;
-    let maxX = lo;
+    let minValDec: BigDValue | null = null;
+    let maxValDec: BigDValue | null = null;
+    let minAttained = false;
+    let maxAttained = false;
+    let minX = NaN;
+    let maxX = NaN;
     let anyValid = false;
-    let hitsPole = isUnbounded;
+    let hitsPole = false;
 
-    // Dense scan
-    const N = 400;
-    for (let i = 0; i <= N; i++) {
-      const x = lo + ((hi - lo) * i) / N;
-      if (spans.length > 0 && !isInSpans(x, spans)) {
-        hitsPole = true;
-        continue;
-      }
-      const y = evalY(x);
-      if (!Number.isFinite(y)) {
-        hitsPole = true;
-        continue;
-      }
+    const consider = (val: number, dec: BigDValue | null, attained: boolean, xPos: number) => {
+      if (!Number.isFinite(val) && val !== Infinity && val !== -Infinity) return;
       anyValid = true;
-      samplePts.push(y);
-      if (y < minVal) {
-        minVal = y;
-        minX = x;
+      const tol = 1e-10 * Math.max(1, Math.abs(val === Infinity || val === -Infinity ? 1 : val));
+      if (val < minVal - tol) {
+        minVal = val;
+        minValDec = Number.isFinite(val) ? dec : null;
+        minAttained = Number.isFinite(val) && attained;
+        minX = xPos;
+      } else if (Math.abs(val - minVal) <= tol && attained) {
+        minAttained = true;
+        if (dec && !minValDec) minValDec = dec;
       }
-      if (y > maxVal) {
-        maxVal = y;
-        maxX = x;
+      if (val > maxVal + tol) {
+        maxVal = val;
+        maxValDec = Number.isFinite(val) ? dec : null;
+        maxAttained = Number.isFinite(val) && attained;
+        maxX = xPos;
+      } else if (Math.abs(val - maxVal) <= tol && attained) {
+        maxAttained = true;
+        if (dec && !maxValDec) maxValDec = dec;
       }
-    }
-    // Check exact critical points inside [lo, hi]
-    for (const cx of critXs) {
-      if (cx >= lo - 1e-10 && cx <= hi + 1e-10) {
-        const y = evalY(cx);
-        if (Number.isFinite(y)) {
-          anyValid = true;
-          if (y < minVal) {
-            minVal = y;
-            minX = cx;
+    };
+
+    const evalAtDec = (x: number): { ok: boolean; val: number; dec: BigDValue | null } => {
+      if (!isInSpans(x, subSpans)) return { ok: false, val: NaN, dec: null };
+      const vd = evalEngineAstDecimal(fAst, new BigD(x));
+      if (!isBigDFiniteReasonable(vd)) return { ok: false, val: NaN, dec: null };
+      return { ok: true, val: vd.toNumber(), dec: vd };
+    };
+
+    // 1. Inspect every sub-interval of D ∩ interval
+    for (const sp of subSpans) {
+      const sL = sp.left.numeric;
+      const sR = sp.right.numeric;
+
+      if (sp.isSinglePoint) {
+        const ev = evalAtDec(sL);
+        if (ev.ok) consider(ev.val, ev.dec, true, sL);
+        continue;
+      }
+
+      // Check left boundary (closed = attained, open = one-sided limit NOT attained)
+      if (!Number.isFinite(sL)) {
+        // Limit as x -> -Inf from model.criticalPoints
+        const infPt = model.criticalPoints.find((p) => p.isInfinity === 'neg');
+        if (infPt?.rightLimit) {
+          if (infPt.rightLimit.kind === 'neg_inf') consider(-Infinity, null, false, -Infinity);
+          else if (infPt.rightLimit.kind === 'pos_inf') consider(Infinity, null, false, -Infinity);
+          else if (infPt.rightLimit.kind === 'finite' && typeof infPt.rightLimit.numeric === 'number') {
+            consider(infPt.rightLimit.numeric, parseBigDSafe(infPt.rightLimit.decimalStr), false, -Infinity);
           }
-          if (y > maxVal) {
-            maxVal = y;
-            maxX = cx;
+        } else {
+          // Probe large negative
+          const probes = [-50, -500, -5000];
+          const vals = probes.map((x) => fNumRaw(x)).filter(isNumOk);
+          if (vals.length > 0) consider(vals[vals.length - 1], null, false, -Infinity);
+        }
+      } else if (sp.left.inclusive) {
+        const ev = evalAtDec(sL);
+        if (ev.ok) consider(ev.val, ev.dec, true, sL);
+      } else {
+        hasExcludedInside = true;
+        const limR = evalOneSidedLimitAt(sL, 1);
+        if (limR.isInf === 'pos') consider(Infinity, null, false, sL);
+        else if (limR.isInf === 'neg') consider(-Infinity, null, false, sL);
+        else if (Number.isFinite(limR.val)) consider(limR.val, limR.dec, false, sL);
+      }
+
+      // Check right boundary
+      if (!Number.isFinite(sR)) {
+        const infPt = model.criticalPoints.find((p) => p.isInfinity === 'pos');
+        if (infPt?.leftLimit) {
+          if (infPt.leftLimit.kind === 'neg_inf') consider(-Infinity, null, false, Infinity);
+          else if (infPt.leftLimit.kind === 'pos_inf') consider(Infinity, null, false, Infinity);
+          else if (infPt.leftLimit.kind === 'finite' && typeof infPt.leftLimit.numeric === 'number') {
+            consider(infPt.leftLimit.numeric, parseBigDSafe(infPt.leftLimit.decimalStr), false, Infinity);
+          }
+        } else {
+          const probes = [50, 500, 5000];
+          const vals = probes.map((x) => fNumRaw(x)).filter(isNumOk);
+          if (vals.length > 0) consider(vals[vals.length - 1], null, false, Infinity);
+        }
+      } else if (sp.right.inclusive) {
+        const ev = evalAtDec(sR);
+        if (ev.ok) consider(ev.val, ev.dec, true, sR);
+      } else {
+        hasExcludedInside = true;
+        const limL = evalOneSidedLimitAt(sR, -1);
+        if (limL.isInf === 'pos') consider(Infinity, null, false, sR);
+        else if (limL.isInf === 'neg') consider(-Infinity, null, false, sR);
+        else if (Number.isFinite(limL.val)) consider(limL.val, limL.dec, false, sR);
+      }
+
+      // Interior scan on finite clamp of this sub-interval
+      const scanLo = Number.isFinite(sL) ? sL : Math.max(-50, Number.isFinite(sR) ? sR - 40 : -40);
+      const scanHi = Number.isFinite(sR) ? sR : Math.min(50, Number.isFinite(sL) ? sL + 40 : 40);
+      if (scanHi > scanLo + 1e-12) {
+        const spanW = scanHi - scanLo;
+        const N = 220;
+        let bestMinX = scanLo + spanW * 0.5;
+        let bestMinY = Infinity;
+        let bestMaxX = scanLo + spanW * 0.5;
+        let bestMaxY = -Infinity;
+        for (let i = 1; i < N; i++) {
+          const x = scanLo + (spanW * i) / N;
+          const y = fNumRaw(x);
+          if (!isNumOk(y)) {
+            hitsPole = true;
+            continue;
+          }
+          if (y < bestMinY) {
+            bestMinY = y;
+            bestMinX = x;
+          }
+          if (y > bestMaxY) {
+            bestMaxY = y;
+            bestMaxX = x;
+          }
+        }
+        const dx = spanW / N;
+        if (Number.isFinite(bestMinY)) {
+          const loR = Math.max(scanLo + 1e-9, bestMinX - dx * 1.5);
+          const hiR = Math.min(scanHi - 1e-9, bestMinX + dx * 1.5);
+          if (hiR > loR) {
+            const ref = goldenSectionMinDecimal(
+              (x) => {
+                const xn = x.toNumber();
+                if (!isInSpans(xn, subSpans)) return null;
+                const v = evalEngineAstDecimal(fAst, x);
+                return isBigDFiniteReasonable(v) ? v : null;
+              },
+              loR,
+              hiR
+            );
+            if (ref) {
+              const yd = evalEngineAstDecimal(fAst, ref.x);
+              if (isBigDFiniteReasonable(yd)) consider(yd.toNumber(), yd, true, ref.x.toNumber());
+            }
+          }
+        }
+        if (Number.isFinite(bestMaxY)) {
+          const loR = Math.max(scanLo + 1e-9, bestMaxX - dx * 1.5);
+          const hiR = Math.min(scanHi - 1e-9, bestMaxX + dx * 1.5);
+          if (hiR > loR) {
+            const ref = goldenSectionMinDecimal(
+              (x) => {
+                const xn = x.toNumber();
+                if (!isInSpans(xn, subSpans)) return null;
+                const v = evalEngineAstDecimal(fAst, x);
+                return isBigDFiniteReasonable(v) ? v.neg() : null;
+              },
+              loR,
+              hiR
+            );
+            if (ref) {
+              const yd = evalEngineAstDecimal(fAst, ref.x);
+              if (isBigDFiniteReasonable(yd)) consider(yd.toNumber(), yd, true, ref.x.toNumber());
+            }
           }
         }
       }
     }
-    // Check endpoints precisely
-    const ya = evalY(lo);
-    const yb = evalY(hi);
-    const atMinEndpoint =
-      (Number.isFinite(ya) && Math.abs(ya - minVal) < 1e-9) ||
-      (Number.isFinite(yb) && Math.abs(yb - minVal) < 1e-9);
-    const atMaxEndpoint =
-      (Number.isFinite(ya) && Math.abs(ya - maxVal) < 1e-9) ||
-      (Number.isFinite(yb) && Math.abs(yb - maxVal) < 1e-9);
 
-    // Check if any critical point in [lo, hi] diverges to +-Inf
-    let minInf = false;
-    let maxInf = false;
+    // 2. Check ALL exact critical points inside [lo, hi] (including holes & poles!)
     for (const pt of model.criticalPoints) {
       if (pt.isInfinity) continue;
-      if (pt.xNumeric >= lo - 1e-9 && pt.xNumeric <= hi + 1e-9) {
-        if (pt.leftLimit?.kind === 'neg_inf' || pt.rightLimit?.kind === 'neg_inf') minInf = true;
-        if (pt.leftLimit?.kind === 'pos_inf' || pt.rightLimit?.kind === 'pos_inf') maxInf = true;
-      }
-    }
-    // Refine min and max in 64-digit BigD precision around candidates and critical points
-    let minValDec: BigDValue | null = Number.isFinite(minVal) ? fDec(new BigD(minX)) : null;
-    let maxValDec: BigDValue | null = Number.isFinite(maxVal) ? fDec(new BigD(maxX)) : null;
-    const stepDx = Math.max(1e-4, (hi - lo) / N);
-    if (anyValid && !minInf) {
-      const refMin = goldenSectionMinDecimal(
-        (x) => {
-          const v = fDec(x);
-          return isBigDFiniteReasonable(v) ? v : null;
-        },
-        Math.max(lo, minX - stepDx * 1.5),
-        Math.min(hi, minX + stepDx * 1.5)
-      );
-      if (refMin) {
-        const yMin = fDec(refMin.x);
-        if (isBigDFiniteReasonable(yMin) && (!minValDec || yMin.lt(minValDec))) {
-          minValDec = yMin;
+      if (pt.xNumeric < lo - 1e-10 || pt.xNumeric > hi + 1e-10) continue;
+      const inReq =
+        (loIncl ? pt.xNumeric >= lo - 1e-10 : pt.xNumeric > lo + 1e-10) &&
+        (hiIncl ? pt.xNumeric <= hi + 1e-10 : pt.xNumeric < hi - 1e-10);
+      if (!inReq) continue;
+      if (!pt.inDomain || !pt.fExists) {
+        hitsPole = true;
+        hasExcludedInside = true;
+        if (pt.leftLimit?.kind === 'neg_inf' || pt.rightLimit?.kind === 'neg_inf') {
+          consider(-Infinity, null, false, pt.xNumeric);
         }
-      }
-    }
-    if (anyValid && !maxInf) {
-      const refMax = goldenSectionMinDecimal(
-        (x) => {
-          const v = fDec(x);
-          return isBigDFiniteReasonable(v) ? v.neg() : null;
-        },
-        Math.max(lo, maxX - stepDx * 1.5),
-        Math.min(hi, maxX + stepDx * 1.5)
-      );
-      if (refMax) {
-        const yMax = fDec(refMax.x);
-        if (isBigDFiniteReasonable(yMax) && (!maxValDec || yMax.gt(maxValDec))) {
-          maxValDec = yMax;
+        if (pt.leftLimit?.kind === 'pos_inf' || pt.rightLimit?.kind === 'pos_inf') {
+          consider(Infinity, null, false, pt.xNumeric);
         }
-      }
-    }
-    const yaDec = fDec(new BigD(lo));
-    const ybDec = fDec(new BigD(hi));
-    if (isBigDFiniteReasonable(yaDec)) {
-      if (!minValDec || yaDec.lt(minValDec)) minValDec = yaDec;
-      if (!maxValDec || yaDec.gt(maxValDec)) maxValDec = yaDec;
-    }
-    if (isBigDFiniteReasonable(ybDec)) {
-      if (!minValDec || ybDec.lt(minValDec)) minValDec = ybDec;
-      if (!maxValDec || ybDec.gt(maxValDec)) maxValDec = ybDec;
-    }
-    for (const cx of critXs) {
-      if (cx >= lo - 1e-10 && cx <= hi + 1e-10) {
-        const yd = fDec(new BigD(cx));
-        if (isBigDFiniteReasonable(yd)) {
-          if (!minValDec || yd.lt(minValDec)) minValDec = yd;
-          if (!maxValDec || yd.gt(maxValDec)) maxValDec = yd;
+        if (pt.leftLimit?.kind === 'finite' && typeof pt.leftLimit.numeric === 'number') {
+          consider(pt.leftLimit.numeric, parseBigDSafe(pt.leftLimit.decimalStr), false, pt.xNumeric);
         }
+        if (pt.rightLimit?.kind === 'finite' && typeof pt.rightLimit.numeric === 'number') {
+          consider(pt.rightLimit.numeric, parseBigDSafe(pt.rightLimit.decimalStr), false, pt.xNumeric);
+        }
+      } else if (pt.fValue && Number.isFinite(pt.fValue.numeric)) {
+        const ev = evalAtDec(pt.xNumeric);
+        if (ev.ok) consider(ev.val, ev.dec, true, pt.xNumeric);
       }
     }
+
+    const yaDec = Number.isFinite(lo) && loIncl && isInSpans(lo, subSpans) ? evalEngineAstDecimal(fAst, new BigD(lo)) : null;
+    const ybDec = Number.isFinite(hi) && hiIncl && isInSpans(hi, subSpans) ? evalEngineAstDecimal(fAst, new BigD(hi)) : null;
 
     return {
       anyValid,
       hitsPole,
-      minVal: minInf ? -Infinity : minValDec ? minValDec.toNumber() : minVal,
-      maxVal: maxInf ? Infinity : maxValDec ? maxValDec.toNumber() : maxVal,
-      minValDec: minInf ? null : minValDec,
-      maxValDec: maxInf ? null : maxValDec,
+      hasExcludedInside,
+      minVal,
+      maxVal,
+      minValDec,
+      maxValDec,
+      minAttained,
+      maxAttained,
       minX,
       maxX,
-      atMinEndpoint,
-      atMaxEndpoint,
-      ya,
-      yb,
+      ya: isBigDFiniteReasonable(yaDec) ? yaDec.toNumber() : NaN,
+      yb: isBigDFiniteReasonable(ybDec) ? ybDec.toNumber() : NaN,
       yaDec: isBigDFiniteReasonable(yaDec) ? yaDec : null,
       ybDec: isBigDFiniteReasonable(ybDec) ? ybDec : null,
     };
+  };
+
+  // Helper to check continuity + right-side monotonicity of f at x0 (for f(|x−a|)+m extrema!)
+  const checkAbsCornerExtremumAt = (x0: number): boolean => {
+    const val0 = fNum(x0);
+    if (!isNumOk(val0)) return false;
+    const limR = evalOneSidedLimitAt(x0, 1);
+    if (!Number.isFinite(limR.val) || Math.abs(limR.val - val0) > 1e-4 * Math.max(1, Math.abs(val0))) {
+      return false;
+    }
+    // Verify strictly monotone (non-constant) on a small right neighborhood (x0, x0 + delta]
+    const deltas = [1e-4, 5e-4, 2e-3, 1e-2];
+    let prevY = val0;
+    let dir: -1 | 0 | 1 = 0;
+    for (const d of deltas) {
+      const y = fNum(x0 + d);
+      if (!isNumOk(y)) return false;
+      const dy = y - prevY;
+      const eps = 1e-10 * Math.max(1, Math.abs(y), Math.abs(prevY));
+      if (Math.abs(dy) <= eps) continue;
+      const curDir: -1 | 1 = dy > 0 ? 1 : -1;
+      if (dir !== 0 && curDir !== dir) return false;
+      dir = curDir;
+      prevY = y;
+    }
+    return dir !== 0;
+  };
+
+  // Helper to find exact extrema of a function including beyond ±40 via criticalPoints & grid
+  const findAllLocalExtrema = (
+    fn: (x: number) => number,
+    lo = -Infinity,
+    hi = Infinity,
+    extraXs: number[] = []
+  ): { count: number; xs: number[] } => {
+    const scanLo = Number.isFinite(lo) ? lo : MATH_LO;
+    const scanHi = Number.isFinite(hi) ? hi : MATH_HI;
+    const gridExt = countLocalExtremaNum(fn, scanLo, scanHi, extraXs);
+    // Merge exact local_max / local_min from variation table if within (lo, hi)
+    const fromModel: number[] = [];
+    if (fn === fNum) {
+      for (const pt of model.criticalPoints) {
+        if (pt.isInfinity) continue;
+        if (pt.xNumeric <= lo + 1e-10 || pt.xNumeric >= hi - 1e-10) continue;
+        if (
+          pt.pointTypes.includes('local_max') ||
+          pt.pointTypes.includes('local_min') ||
+          (pt.fExists && pt.pointTypes.includes('non_differentiable'))
+        ) {
+          fromModel.push(snapZeroNum(pt.xNumeric));
+        }
+      }
+    }
+    const merged = uniqSortedNums([...fromModel, ...gridExt.xs]);
+    return { count: merged.length, xs: merged };
   };
 
   // Evaluate single case
@@ -626,7 +924,7 @@ export function solveExtendedCaseEJ(
               prev = cur;
             }
             return buildDiscussionFromThresholds(
-              uniqSortedBigD(tangMsD, new BigD('1e-18')).slice(0, 12),
+              uniqSortedBigD(tangMsD, new BigD('1e-18')),
               (mm, mmDec) => {
                 const mmD = mmDec ?? new BigD(mm);
                 const r = solveLevelSetDecimal(
@@ -714,7 +1012,7 @@ export function solveExtendedCaseEJ(
               prev = cur;
             }
             return buildDiscussionFromThresholds(
-              uniqSortedBigD(tangMsD, new BigD('1e-18')).slice(0, 12),
+              uniqSortedBigD(tangMsD, new BigD('1e-18')),
               (mm, mmDec) => {
                 const mmD = mmDec ?? new BigD(mm);
                 const r = solveLevelSetDecimal(
@@ -802,7 +1100,7 @@ export function solveExtendedCaseEJ(
             const exts = refineLocalExtremaDecimal(gNum, gDec, MATH_LO, MATH_HI, critXs);
             const extYsD = exts.map((e) => e.yDec);
             return buildDiscussionFromThresholds(
-              uniqSortedBigD(extYsD, new BigD('1e-18')).slice(0, 14),
+              uniqSortedBigD(extYsD, new BigD('1e-18')),
               (mm, mmDec) => {
                 const r = solveLevelSetDecimal(gNum, gDec, mmDec ?? new BigD(mm), {
                   domainSpans: spans,
@@ -1087,7 +1385,7 @@ export function solveExtendedCaseEJ(
             const exts = refineLocalExtremaDecimal(phiNum, phiDec, MATH_LO, MATH_HI);
             const extYsD = exts.map((e) => e.yDec);
             return buildDiscussionFromThresholds(
-              uniqSortedBigD(extYsD, new BigD('1e-18')).slice(0, 14),
+              uniqSortedBigD(extYsD, new BigD('1e-18')),
               (mm, mmDec) => {
                 const r = solveLevelSetDecimal(phiNum, phiDec, mmDec ?? new BigD(mm));
                 const combined = dedupeXRoots([...wrapRoots(r.roots, () => mm), ...alwaysRoots]);
@@ -1118,15 +1416,16 @@ export function solveExtendedCaseEJ(
 
     // -------------------- GROUP G --------------------
     case 'G_count_interval': {
-      const res = solveLevelSetDecimal(fNum, fDec, mDec, {
-        domainSpans: spans,
-        hintXs: critXs,
+      const subOpts = solveOptsBase({
         xMin: intLo,
         xMax: intHi,
+        loInclusive: intLoIncl,
+        hiInclusive: intHiIncl,
       });
+      const res = solveLevelSetDecimal(fNum, fDec, mDec, subOpts);
       const xs = wrapRoots(res.roots, fNum);
       const rc = res.infinite ? 'Inf' : xs.length;
-      const ext = getExtremaOnInterval(intLo, intHi);
+      const ext = getExtremaOnInterval(intLo, intHi, intLoIncl, intHiIncl);
       const thresholdsD = uniqSortedBigD([
         ...critYsDec.filter((yD) => {
           const y = yD.toNumber();
@@ -1138,32 +1437,43 @@ export function solveExtendedCaseEJ(
       const discussion: AdvancedDiscussionRow[] = options?.skipDiscussion
         ? []
         : buildDiscussionFromThresholds(
-            thresholdsD.slice(0, 14),
+            thresholdsD,
             (mm, mmDec) => {
-              const r = solveLevelSetDecimal(fNum, fDec, mmDec ?? new BigD(mm), {
-                domainSpans: spans,
-                hintXs: critXs,
-                xMin: intLo,
-                xMax: intHi,
-              });
+              const r = solveLevelSetDecimal(fNum, fDec, mmDec ?? new BigD(mm), subOpts);
               return { rootCount: r.infinite ? 'Inf' : r.roots.length };
             },
             locale
           );
+      const famStr = res.infinite && res.periodicFamilyText ? ` · ${res.periodicFamilyText}` : '';
+      const stepsLatex = [
+        `\\text{Xét phương trình } f(x) = m \\text{ trên } ${intLabel.replace(/−∞/g, '-\\infty').replace(/\+∞/g, '+\\infty')}`,
+        `\\text{Miền giá trị trên } D \\cap ${intLabel.replace(/−∞/g, '-\\infty').replace(/\+∞/g, '+\\infty')}: \\; \\inf = ${formatShort6(ext.minVal === -Infinity ? '-\\infty' : ext.minValDec ? formatSigDigits25(ext.minValDec) : String(ext.minVal))}, \\; \\sup = ${formatShort6(ext.maxVal === Infinity ? '+\\infty' : ext.maxValDec ? formatSigDigits25(ext.maxValDec) : String(ext.maxVal))}`,
+        `\\text{Với } m = ${formatShort6(formatSigDigits25(mDec))}: \\; ${rc === 'Inf' ? '\\text{vô số nghiệm}' : `${rc} \\text{ nghiệm}`}`,
+      ];
       return {
         supported: true,
         caseId,
         rootCount: rc,
-        equationText: `f(x) = ${formatSigDigits25(mDec)} ∈ [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]`,
+        equationText: `f(x) = ${formatShort6(formatSigDigits25(mDec))} trên ${intLabel}`,
         targetY: mVal,
         targetYText25: formatSigDigits25(mDec),
-        targetLines: [{ y: mVal, label: `y = ${formatSigDigits25(mDec)}` }],
+        targetLines: [{ y: mVal, label: `y = ${formatShort6(formatSigDigits25(mDec))}` }],
         stageT: [],
         xRoots: xs,
         evalOriginal: fNum,
-        evalTransformed: (x) => (x >= intLo - 1e-9 && x <= intHi + 1e-9 ? fNum(x) : NaN),
-        transformedLabel: `f(x) trên [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]`,
-        explanation: `${isEn ? 'On' : 'Trên'} [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]: f(x) = ${formatSigDigits25(mDec)} ⇒ ${formatRootCountSummary(rc, locale)}`,
+        evalTransformed: (x) => {
+          const okL = Number.isFinite(intLo) ? (intLoIncl ? x >= intLo - 1e-9 : x > intLo + 1e-9) : true;
+          const okR = Number.isFinite(intHi) ? (intHiIncl ? x <= intHi + 1e-9 : x < intHi - 1e-9) : true;
+          return okL && okR ? fNum(x) : NaN;
+        },
+        transformedLabel: `f(x) trên ${intLabel}`,
+        explanation: `${isEn ? 'On' : 'Trên'} ${intLabel}: f(x) = ${formatShort6(formatSigDigits25(mDec))} ⇒ ${formatRootCountSummary(rc, locale)}${famStr}`,
+        stepsText: [
+          `Bước 1: Xét f(x) = m trên D ∩ ${intLabel}.`,
+          `Bước 2: Từ bảng biến thiên, tìm các mốc cực trị và giá trị/giới hạn tại hai đầu mút.`,
+          `Bước 3: Kết luận số nghiệm với m = ${formatShort6(formatSigDigits25(mDec))}: ${rc === 'Inf' ? 'vô số nghiệm' : `${rc} nghiệm`}${famStr}.`,
+        ],
+        stepsLatex,
         discussion,
       };
     }
@@ -1191,15 +1501,48 @@ export function solveExtendedCaseEJ(
       const uNum = uComp.evalNum;
       const uDec = uComp.evalDec;
       const evalT = (x: number) => {
-        if (x < intLo - 1e-9 || x > intHi + 1e-9) return NaN;
+        const okL = Number.isFinite(intLo) ? (intLoIncl ? x >= intLo - 1e-9 : x > intLo + 1e-9) : true;
+        const okR = Number.isFinite(intHi) ? (intHiIncl ? x <= intHi + 1e-9 : x < intHi - 1e-9) : true;
+        if (!okL || !okR) return NaN;
         const u = uNum(x);
         return Number.isFinite(u) ? fNum(u) : NaN;
       };
+
+      // Step 1: Compute the exact image set t = u(x) on intLabel FIRST!
+      const uScanLo = Number.isFinite(intLo) ? intLo : MATH_LO;
+      const uScanHi = Number.isFinite(intHi) ? intHi : MATH_HI;
+      let tLo = Infinity;
+      let tHi = -Infinity;
+      const uSteps = 400;
+      for (let i = 0; i <= uSteps; i++) {
+        const x = uScanLo + ((uScanHi - uScanLo) * i) / uSteps;
+        const uv = uNum(x);
+        if (isNumOk(uv)) {
+          if (uv < tLo) tLo = uv;
+          if (uv > tHi) tHi = uv;
+        }
+      }
+      const uExts = refineLocalExtremaDecimal(uNum, uDec, uScanLo, uScanHi);
+      for (const ue of uExts) {
+        const un = ue.yDec.toNumber();
+        if (isNumOk(un)) {
+          if (un < tLo) tLo = un;
+          if (un > tHi) tHi = un;
+        }
+      }
+      const hasTBounds = Number.isFinite(tLo) && Number.isFinite(tHi) && tHi >= tLo;
       const solveAt = (mm: number, mmDec?: BigDValue) => {
-        const outer = solveLevelSetDecimal(fNum, fDec, mmDec ?? new BigD(mm), {
-          domainSpans: spans,
-          hintXs: critXs,
-        });
+        // Solve f(t) = m ONLY on the image set [tLo, tHi] of t = u(x)!
+        const outer = solveLevelSetDecimal(
+          fNum,
+          fDec,
+          mmDec ?? new BigD(mm),
+          solveOptsBase(
+            hasTBounds
+              ? { xMin: tLo - 1e-9, xMax: tHi + 1e-9, loInclusive: true, hiInclusive: true }
+              : undefined
+          )
+        );
         const tUnique = dedupeBigD(outer.roots.map((r) => r.xDec));
         const stageT: StageTRoot[] = [];
         let allX: ResolvedXRoot[] = [];
@@ -1208,6 +1551,8 @@ export function solveExtendedCaseEJ(
           const rInner = solveLevelSetDecimal(uNum, uDec, tD, {
             xMin: intLo,
             xMax: intHi,
+            loInclusive: intLoIncl,
+            hiInclusive: intHiIncl,
           });
           if (rInner.infinite) infinite = true;
           const xForT = wrapRoots(rInner.roots, evalT);
@@ -1228,22 +1573,34 @@ export function solveExtendedCaseEJ(
         ? []
         : (() => {
             const uPtsD: BigDValue[] = [];
-            const ua = uDec(new BigD(intLo));
-            const ub = uDec(new BigD(intHi));
-            if (isBigDFiniteReasonable(ua)) {
-              const fa = fDec(ua);
-              if (isBigDFiniteReasonable(fa)) uPtsD.push(fa);
+            if (Number.isFinite(intLo)) {
+              const ua = uDec(new BigD(intLo));
+              if (isBigDFiniteReasonable(ua)) {
+                const fa = fDec(ua);
+                if (isBigDFiniteReasonable(fa)) uPtsD.push(fa);
+              }
             }
-            if (isBigDFiniteReasonable(ub)) {
-              const fb = fDec(ub);
-              if (isBigDFiniteReasonable(fb)) uPtsD.push(fb);
+            if (Number.isFinite(intHi)) {
+              const ub = uDec(new BigD(intHi));
+              if (isBigDFiniteReasonable(ub)) {
+                const fb = fDec(ub);
+                if (isBigDFiniteReasonable(fb)) uPtsD.push(fb);
+              }
             }
-            const uExts = refineLocalExtremaDecimal(uNum, uDec, intLo, intHi);
             for (const ue of uExts) {
               const fu = fDec(ue.yDec);
               if (isBigDFiniteReasonable(fu)) uPtsD.push(fu);
             }
-            const thD = uniqSortedBigD([...critYsDec, ...uPtsD], new BigD('1e-18')).slice(0, 14);
+            const thD = uniqSortedBigD(
+              [
+                ...critYsDec.filter((_, idx) => {
+                  const cx = critXs[idx];
+                  return !hasTBounds || cx === undefined || (cx >= tLo - 1e-6 && cx <= tHi + 1e-6);
+                }),
+                ...uPtsD,
+              ],
+              new BigD('1e-18')
+            );
             return buildDiscussionFromThresholds(
               thD,
               (mm, mmDec) => {
@@ -1254,20 +1611,33 @@ export function solveExtendedCaseEJ(
             );
           })();
 
+      const tRangeLbl = hasTBounds
+        ? `[${formatNumCompact(tLo, locale)}; ${formatNumCompact(tHi, locale)}]`
+        : 'ℝ';
       return {
         supported: true,
         caseId,
         rootCount: rc,
-        equationText: `f(${params.uExpr}) = ${formatSigDigits25(mDec)} ∈ [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]`,
+        equationText: `f(${params.uExpr}) = ${formatShort6(formatSigDigits25(mDec))} trên ${intLabel}`,
         targetY: mVal,
         targetYText25: formatSigDigits25(mDec),
-        targetLines: [{ y: mVal, label: `y = ${formatSigDigits25(mDec)}` }],
+        targetLines: [{ y: mVal, label: `y = ${formatShort6(formatSigDigits25(mDec))}` }],
         stageT: cur.stageT,
         xRoots: cur.finalX,
         evalOriginal: fNum,
         evalTransformed: evalT,
-        transformedLabel: `f(${params.uExpr}) trên [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]`,
-        explanation: `${isEn ? 'On' : 'Trên'} [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]: f(${params.uExpr}) = ${formatSigDigits25(mDec)} ⇒ ${formatRootCountSummary(rc, locale)}`,
+        transformedLabel: `f(${params.uExpr}) trên ${intLabel}`,
+        explanation: `${isEn ? 'On' : 'Trên'} ${intLabel} (t = u(x) ∈ ${tRangeLbl}): f(t) = ${formatShort6(formatSigDigits25(mDec))} ⇒ ${formatRootCountSummary(rc, locale)}`,
+        stepsText: [
+          `Bước 1: Đặt t = ${params.uExpr}. Với x ∈ ${intLabel} ⇒ t ∈ ${tRangeLbl}.`,
+          `Bước 2: Giải f(t) = m chỉ trên tập t ∈ ${tRangeLbl} → ${cur.stageT.length} giá trị t.`,
+          `Bước 3: Giải ${params.uExpr} = t với x ∈ ${intLabel}, loại nghiệm trùng → ${rc === 'Inf' ? 'vô số' : rc} nghiệm.`,
+        ],
+        stepsLatex: [
+          `\\text{Đặt } t = ${params.uExpr}, \\; x \\in ${intLabel} \\Rightarrow t \\in ${tRangeLbl}`,
+          `f(t) = ${formatShort6(formatSigDigits25(mDec))} \\Rightarrow t \\in \\{${cur.stageT.map((s) => formatShort6(s.tText25)).join('; ')}\\}`,
+          `\\text{Kết luận: } ${rc === 'Inf' ? '\\text{vô số nghiệm}' : `${rc} \\text{ nghiệm phân biệt}`}`,
+        ],
         discussion,
       };
     }
@@ -1275,90 +1645,202 @@ export function solveExtendedCaseEJ(
     // -------------------- GROUP H --------------------
     case 'H_exact_k': {
       const scope = params.rootScope;
+      const comp = params.rootComparator ?? 'exact';
+      const targetK = Number.isInteger(params.rootTargetK) ? (params.rootTargetK as number) : 2;
+      const comboP = Number.isInteger(params.comboPosCount) ? (params.comboPosCount as number) : 1;
+      const comboQ = Number.isInteger(params.comboNegCount) ? (params.comboNegCount as number) : 1;
+      const countMult = Boolean(params.countMultiplicity);
+
       const scopeLabel =
         scope === 'pos'
-          ? isEn
-            ? 'x > 0'
-            : 'x > 0 (dương)'
+          ? 'x > 0 (dương)'
           : scope === 'neg'
-            ? isEn
-              ? 'x < 0'
-              : 'x < 0 (âm)'
-            : scope === 'interval'
-              ? isEn
-                ? `x ∈ [${formatNumCompact(intLo, locale)}, ${formatNumCompact(intHi, locale)}]`
-                : `x ∈ [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]`
-              : isEn
-                ? 'x ∈ D'
+            ? 'x < 0 (âm)'
+            : scope === 'pos_neg_combo'
+              ? `${comboP} nghiệm dương & ${comboQ} nghiệm âm`
+              : scope === 'interval'
+                ? `x ∈ ${intLabel}`
                 : 'x ∈ D';
 
+      const compLabel =
+        comp === 'exact'
+          ? isEn ? `exactly ${targetK}` : `đúng ${targetK}`
+          : comp === 'at_least'
+            ? isEn ? `at least ${targetK}` : `ít nhất ${targetK}`
+            : isEn ? `at most ${targetK}` : `nhiều nhất ${targetK}`;
+
+      const matchesCondition = (cnt: number | 'Inf', posCnt: number, negCnt: number): boolean => {
+        if (cnt === 'Inf') return comp === 'at_least';
+        if (scope === 'pos_neg_combo') {
+          if (comp === 'exact') return posCnt === comboP && negCnt === comboQ;
+          if (comp === 'at_least') return posCnt >= comboP && negCnt >= comboQ;
+          return posCnt <= comboP && negCnt <= comboQ;
+        }
+        if (comp === 'exact') return cnt === targetK;
+        if (comp === 'at_least') return cnt >= targetK;
+        return cnt <= targetK;
+      };
+
       const solveScoped = (mm: number, mmDec?: BigDValue) => {
-        const r = solveLevelSetDecimal(fNum, fDec, mmDec ?? new BigD(mm), {
-          domainSpans: spans,
-          hintXs: critXs,
-        });
-        const filtered = filterByScope(r.roots, scope, intLo, intHi);
-        return { infinite: r.infinite, roots: filtered };
+        const r = solveLevelSetDecimal(
+          fNum,
+          fDec,
+          mmDec ?? new BigD(mm),
+          scope === 'interval'
+            ? solveOptsBase({ xMin: intLo, xMax: intHi, loInclusive: intLoIncl, hiInclusive: intHiIncl })
+            : solveOptsBase()
+        );
+        const filtered =
+          scope === 'pos_neg_combo'
+            ? r.roots
+            : filterByScope(r.roots, scope, intLo, intHi, intLoIncl, intHiIncl);
+        const posRoots = filterByScope(r.roots, 'pos', intLo, intHi);
+        const negRoots = filterByScope(r.roots, 'neg', intLo, intHi);
+        const posCnt = effectiveRootCount(posRoots, countMult);
+        const negCnt = effectiveRootCount(negRoots, countMult);
+        const cnt: number | 'Inf' = r.infinite ? 'Inf' : effectiveRootCount(filtered, countMult);
+        return {
+          infinite: r.infinite,
+          periodicFamilyText: r.periodicFamilyText,
+          roots: filtered,
+          posCnt,
+          negCnt,
+          cnt,
+          ok: matchesCondition(cnt, posCnt, negCnt),
+        };
       };
 
       const cur = solveScoped(mVal, mDec);
       const xs = wrapRoots(cur.roots, fNum);
-      const rc = cur.infinite ? 'Inf' : xs.length;
+      const rc = cur.cnt;
 
       const extraThD: BigDValue[] = [];
-      if (scope === 'pos' || scope === 'neg') {
+      if (scope === 'pos' || scope === 'neg' || scope === 'pos_neg_combo') {
         const y0D = fDec(new BigD(0));
         if (isBigDFiniteReasonable(y0D)) extraThD.push(y0D);
       }
       if (scope === 'interval') {
-        const yaD = fDec(new BigD(intLo));
-        const ybD = fDec(new BigD(intHi));
-        if (isBigDFiniteReasonable(yaD)) extraThD.push(yaD);
-        if (isBigDFiniteReasonable(ybD)) extraThD.push(ybD);
+        if (Number.isFinite(intLo)) {
+          const yaD = fDec(new BigD(intLo));
+          if (isBigDFiniteReasonable(yaD)) extraThD.push(yaD);
+        }
+        if (Number.isFinite(intHi)) {
+          const ybD = fDec(new BigD(intHi));
+          if (isBigDFiniteReasonable(ybD)) extraThD.push(ybD);
+        }
       }
-      const discussion: AdvancedDiscussionRow[] = options?.skipDiscussion
-        ? []
-        : buildDiscussionFromThresholds(
-            uniqSortedBigD([...critYsDec, ...extraThD], new BigD('1e-18')).slice(0, 14),
-            (mm, mmDec) => {
-              const s = solveScoped(mm, mmDec);
-              return { rootCount: s.infinite ? 'Inf' : s.roots.length };
-            },
-            locale
-          );
+
+      const calcDiscussion: AdvancedDiscussionRow[] = buildDiscussionFromThresholds(
+        uniqSortedBigD([...critYsDec, ...extraThD], new BigD('1e-18')),
+        (mm, mmDec) => {
+          const s = solveScoped(mm, mmDec);
+          const tag = s.ok ? (isEn ? '✓ MATCH' : '✓ THỎA') : '';
+          const baseNote =
+            scope === 'pos_neg_combo'
+              ? `${s.posCnt} dương, ${s.negCnt} âm`
+              : s.cnt === 'Inf'
+                ? isEn ? 'Infinitely many' : 'Vô số nghiệm'
+                : `${s.cnt} nghiệm${countMult ? ' (kể bội)' : ''}`;
+          return {
+            rootCount: s.cnt,
+            note: tag ? `${baseNote} — ${tag}` : baseNote,
+          };
+        },
+        locale,
+        { mergeSameCount: scope !== 'pos_neg_combo' }
+      );
+      const discussion: AdvancedDiscussionRow[] = options?.skipDiscussion ? [] : calcDiscussion;
+
+      // Build clean set-union notation from calcDiscussion (even when skipDiscussion is true!)
+      // Fixes singleton formatting: produces "{−2; 2}" instead of "m = −2 ∪ m = 2".
+      const matchedRows = calcDiscussion.filter((row) => {
+        const s = solveScoped(row.sampleM, parseBigDSafe(row.sampleMDec) ?? undefined);
+        return s.ok;
+      });
+      const matchedPoints: string[] = [];
+      const matchedIntervals: string[] = [];
+      for (const row of matchedRows) {
+        if (row.type === 'point') {
+          const val = (row.displayValue ?? row.label.replace(/^m\s*=\s*/, '')).trim();
+          if (val && !matchedPoints.includes(val)) matchedPoints.push(val);
+        } else {
+          const iv = row.label.replace(/^m\s*[∈=]\s*/, '').trim();
+          if (iv && !matchedIntervals.includes(iv)) matchedIntervals.push(iv);
+        }
+      }
+      const unionParts: string[] = [...matchedIntervals];
+      if (matchedPoints.length > 0) {
+        unionParts.push(`{${matchedPoints.join(isEn ? ', ' : '; ')}}`);
+      }
+      const unionText = unionParts.length > 0 ? unionParts.join(' ∪ ') : isEn ? '∅ (none)' : '∅ (không có m)';
+      let singleIneqHint = '';
+      if (matchedPoints.length === 0 && matchedRows.length === 1 && matchedRows[0].type === 'interval') {
+        const only = matchedRows[0];
+        if (only.minBound === '-Inf' && typeof only.maxBound === 'number') {
+          const bStr = formatShort6(String(only.maxBound));
+          singleIneqHint = ` (m ${only.rightInclusive ? '≤' : '<'} ${bStr})`;
+        } else if (only.maxBound === '+Inf' && typeof only.minBound === 'number') {
+          const aStr = formatShort6(String(only.minBound));
+          singleIneqHint = ` (m ${only.leftInclusive ? '≥' : '>'} ${aStr})`;
+        }
+      }
+      const membershipExpr = unionParts.length > 0 ? `m ∈ ${unionText}` : unionText;
+      const famStr = cur.infinite && cur.periodicFamilyText ? ` · ${cur.periodicFamilyText}` : '';
 
       return {
         supported: true,
         caseId,
         rootCount: rc,
-        equationText: `f(x) = ${formatSigDigits25(mDec)} (${scopeLabel})`,
+        conditionResultText: unionText,
+        equationText: `f(x) = ${formatShort6(formatSigDigits25(mDec))} (${scopeLabel})`,
         targetY: mVal,
         targetYText25: formatSigDigits25(mDec),
-        targetLines: [{ y: mVal, label: `y = ${formatSigDigits25(mDec)}` }],
+        targetLines: [{ y: mVal, label: `y = ${formatShort6(formatSigDigits25(mDec))}` }],
         stageT: [],
         xRoots: xs,
         evalOriginal: fNum,
         evalTransformed: (x) => {
           if (scope === 'pos') return x > 0 ? fNum(x) : NaN;
           if (scope === 'neg') return x < 0 ? fNum(x) : NaN;
-          if (scope === 'interval') return x >= intLo - 1e-9 && x <= intHi + 1e-9 ? fNum(x) : NaN;
+          if (scope === 'interval') {
+            const okL = Number.isFinite(intLo) ? (intLoIncl ? x >= intLo - 1e-9 : x > intLo + 1e-9) : true;
+            const okR = Number.isFinite(intHi) ? (intHiIncl ? x <= intHi + 1e-9 : x < intHi - 1e-9) : true;
+            return okL && okR ? fNum(x) : NaN;
+          }
           return fNum(x);
         },
         transformedLabel: `f(x) (${scopeLabel})`,
-        explanation: `${scopeLabel}: f(x) = ${formatSigDigits25(mDec)} ⇒ ${formatRootCountSummary(rc, locale)}. ${isEn ? 'Use "Exactly k =" below to highlight matching m.' : 'Dùng ô "Đúng k =" bên dưới để lọc khoảng m thỏa mãn.'}`,
+        explanation: `${scopeLabel} · ${compLabel}${countMult ? ' (kể bội)' : ''}: ${membershipExpr}${singleIneqHint}${famStr}`,
+        extraNotes:
+          scope === 'pos_neg_combo'
+            ? [`Hiện tại m = ${formatShort6(formatSigDigits25(mDec))}: ${cur.posCnt} nghiệm dương, ${cur.negCnt} nghiệm âm → ${cur.ok ? 'THỎA' : 'CHƯA THỎA'}`]
+            : undefined,
+        stepsText: [
+          `Bước 1: Xác định các mốc y tại cực trị và biên (${scopeLabel}).`,
+          `Bước 2: Đếm số nghiệm${countMult ? ' (kể bội)' : ' phân biệt'} trên từng khoảng/điểm của m.`,
+          `Bước 3: Gộp các khoảng thỏa "${compLabel}" ⇒ ${membershipExpr}${singleIneqHint}.`,
+        ],
+        stepsLatex: [
+          `\\text{Điều kiện: } ${scopeLabel}, \\; ${compLabel}`,
+          `\\text{Đáp số: } ${
+            unionParts.length > 0
+              ? `m \\in ${unionText.replace(/−∞/g, '-\\infty').replace(/\+∞/g, '+\\infty').replace(/\{/g, '\\{').replace(/\}/g, '\\}')}`
+              : '\\emptyset'
+          }`,
+        ],
         discussion,
       };
     }
 
     // -------------------- GROUP I --------------------
     case 'I_ineq': {
-      const ext = getExtremaOnInterval(intLo, intHi);
+      const ext = getExtremaOnInterval(intLo, intHi, intLoIncl, intHiIncl);
       if (!ext.anyValid) {
         return {
           supported: false,
           unsupportedReason: isEn
-            ? 'Function f(x) is undefined on the selected interval [a, b].'
-            : 'Hàm số f(x) không xác định trên đoạn [a; b] đã chọn.',
+            ? `Function f(x) is undefined on ${intLabel}.`
+            : `Hàm số f(x) không xác định trên ${intLabel}.`,
           caseId,
           rootCount: 'Unsupported',
           equationText: meta.formula,
@@ -1375,8 +1857,10 @@ export function solveExtendedCaseEJ(
       }
       const op = params.ineqOp;
       const quant = params.ineqQuantifier;
+      const rhsMode = params.ineqRhsMode ?? 'm';
       const isLowerBound = op === '>=' || op === '>';
       const strict = op === '>' || op === '<';
+
       const critVal = quant === 'forall' ? (isLowerBound ? ext.minVal : ext.maxVal) : isLowerBound ? ext.maxVal : ext.minVal;
       const critValDec =
         quant === 'forall'
@@ -1386,19 +1870,49 @@ export function solveExtendedCaseEJ(
           : isLowerBound
             ? ext.maxValDec
             : ext.minValDec;
+      const critAttained =
+        quant === 'forall'
+          ? isLowerBound
+            ? ext.minAttained
+            : ext.maxAttained
+          : isLowerBound
+            ? ext.maxAttained
+            : ext.minAttained;
+
+      // Exact boundary inclusion rule:
+      // For ∀x: f(x) ≥ m ⇔ m ≤ min (if min attained) or m < inf (if NOT attained!)
+      // For ∃x: f(x) ≥ m ⇔ m ≤ max (if max attained) or m < sup (if NOT attained!)
+      // For strict ∀x/∃x: f(x) > m ⇔ m < min/inf (resp. m < max/sup) ALWAYS strict!
+      const rhsStrict = strict || !critAttained;
+
+      // Compute RHS value (either m or g(m))
+      let rhsVal = mVal;
+      let rhsDec: BigDValue = mDec;
+      let rhsLabel = 'm';
+      if (rhsMode === 'g_of_m') {
+        const gComp = compileParametricExpression(params.gExpr);
+        if (gComp.ok && gComp.fn) {
+          const gv = gComp.fn(mVal);
+          if (isNumOk(gv)) {
+            rhsVal = gv;
+            rhsDec = new BigD(gv);
+            rhsLabel = params.gExpr;
+          }
+        }
+      }
 
       let holds = false;
       if (isLowerBound) {
         if (critValDec && Number.isFinite(critVal)) {
-          holds = strict ? critValDec.gt(mDec.plus('1e-30')) : critValDec.gte(mDec.minus('1e-30'));
+          holds = rhsStrict ? critValDec.gt(rhsDec.plus('1e-30')) : critValDec.gte(rhsDec.minus('1e-30'));
         } else {
-          holds = strict ? critVal > mVal + 1e-12 : critVal >= mVal - 1e-12;
+          holds = rhsStrict ? critVal > rhsVal + 1e-12 : critVal >= rhsVal - 1e-12;
         }
       } else {
         if (critValDec && Number.isFinite(critVal)) {
-          holds = strict ? critValDec.lt(mDec.minus('1e-30')) : critValDec.lte(mDec.plus('1e-30'));
+          holds = rhsStrict ? critValDec.lt(rhsDec.minus('1e-30')) : critValDec.lte(rhsDec.plus('1e-30'));
         } else {
-          holds = strict ? critVal < mVal - 1e-12 : critVal <= mVal + 1e-12;
+          holds = rhsStrict ? critVal < rhsVal - 1e-12 : critVal <= rhsVal + 1e-12;
         }
       }
 
@@ -1411,34 +1925,41 @@ export function solveExtendedCaseEJ(
               ? formatSigDigits25(vd)
               : formatThreshold25(v, locale);
       const critDisp = fmtBoundD(critVal, critValDec);
+      const critShort =
+        critVal === Infinity || critVal === -Infinity ? critDisp : formatShort6(critDisp);
       const opSym = op === '>=' ? '≥' : op === '<=' ? '≤' : op;
       const qSym = quant === 'forall' ? '∀x' : '∃x';
+      const boundName =
+        quant === 'forall'
+          ? isLowerBound
+            ? ext.minAttained ? 'min f' : 'inf f (không đạt)'
+            : ext.maxAttained ? 'max f' : 'sup f (không đạt)'
+          : isLowerBound
+            ? ext.maxAttained ? 'max f' : 'sup f (không đạt)'
+            : ext.minAttained ? 'min f' : 'inf f (không đạt)';
+
       const condStr =
         critVal === Infinity
           ? isLowerBound
-            ? isEn
-              ? 'Always true (∀m ∈ ℝ)'
-              : 'Đúng với mọi m ∈ ℝ'
-            : isEn
-              ? 'No m satisfies'
-              : 'Không có m thỏa mãn'
+            ? isEn ? 'Always true (∀m ∈ ℝ)' : 'Đúng với mọi m ∈ ℝ'
+            : isEn ? 'No m satisfies' : 'Không có m thỏa mãn'
           : critVal === -Infinity
             ? isLowerBound
-              ? isEn
-                ? 'No m satisfies'
-                : 'Không có m thỏa mãn'
-              : isEn
-                ? 'Always true (∀m ∈ ℝ)'
-                : 'Đúng với mọi m ∈ ℝ'
+              ? isEn ? 'No m satisfies' : 'Không có m thỏa mãn'
+              : isEn ? 'Always true (∀m ∈ ℝ)' : 'Đúng với mọi m ∈ ℝ'
             : isLowerBound
-              ? `m ${strict ? '<' : '≤'} ${critDisp}`
-              : `m ${strict ? '>' : '≥'} ${critDisp}`;
+              ? `${rhsLabel} ${rhsStrict ? '<' : '≤'} ${critShort}`
+              : `${rhsLabel} ${rhsStrict ? '>' : '≥'} ${critShort}`;
 
-      const poleWarn = ext.hitsPole
+      const domainWarn = ext.hasExcludedInside
         ? isEn
-          ? 'Interval [a, b] contains a discontinuity/pole — checked finite extrema and infinite limits.'
-          : 'Đoạn [a; b] có điểm không xác định/tiệm cận đứng — đã tính cả giới hạn vô cực.'
-        : undefined;
+          ? `Some points in ${intLabel} are undefined/excluded — evaluating on D ∩ ${intLabel}.`
+          : `Có điểm không xác định hoặc đầu mút mở trong ${intLabel} — đang xét trên D ∩ ${intLabel}.`
+        : ext.hitsPole
+          ? isEn
+            ? `Interval ${intLabel} contains a discontinuity/pole — checked limits.`
+            : `Khoảng ${intLabel} có điểm gián đoạn/tiệm cận đứng — đã xét giới hạn một phía.`
+          : undefined;
 
       const discussion: AdvancedDiscussionRow[] =
         !Number.isFinite(critVal) || options?.skipDiscussion
@@ -1446,10 +1967,12 @@ export function solveExtendedCaseEJ(
           : [
               {
                 id: 'i_lo',
-                label: isEn ? `m ∈ (−∞, ${critDisp})` : `m ∈ (−∞; ${critDisp})`,
+                label: isEn ? `${rhsLabel} ∈ (−∞, ${critShort})` : `${rhsLabel} ∈ (−∞; ${critShort})`,
                 type: 'interval',
                 minBound: '-Inf',
                 maxBound: critVal,
+                leftInclusive: false,
+                rightInclusive: false,
                 sampleM: critVal - 1,
                 sampleMDec: critValDec ? critValDec.minus(1).toString() : undefined,
                 rootCount: isLowerBound ? 1 : 0,
@@ -1457,22 +1980,30 @@ export function solveExtendedCaseEJ(
               },
               {
                 id: 'i_pt',
-                label: `m = ${critDisp}`,
+                label: `${rhsLabel} = ${critShort}`,
                 type: 'point',
                 minBound: critVal,
                 maxBound: critVal,
+                leftInclusive: true,
+                rightInclusive: true,
                 sampleM: critVal,
                 sampleMDec: critValDec ? critValDec.toString() : undefined,
-                rootCount: strict ? 0 : 1,
+                rootCount: rhsStrict ? 0 : 1,
                 displayValue: critDisp,
-                summaryText: !strict ? (isEn ? 'SATISFIED (True)' : 'THỎA MÃN (Đúng)') : isEn ? 'FALSE (strict inequality)' : 'KHÔNG thỏa mãn (bất đẳng thức chặt)',
+                summaryText: !rhsStrict
+                  ? isEn ? 'SATISFIED (attained)' : 'THỎA MÃN (giá trị đạt được)'
+                  : !critAttained
+                    ? isEn ? 'FALSE (inf/sup not attained!)' : 'SAI (cận inf/sup không đạt được!)'
+                    : isEn ? 'FALSE (strict inequality)' : 'SAI (bất đẳng thức chặt)',
               },
               {
                 id: 'i_hi',
-                label: isEn ? `m ∈ (${critDisp}, +∞)` : `m ∈ (${critDisp}; +∞)`,
+                label: isEn ? `${rhsLabel} ∈ (${critShort}, +∞)` : `${rhsLabel} ∈ (${critShort}; +∞)`,
                 type: 'interval',
                 minBound: critVal,
                 maxBound: '+Inf',
+                leftInclusive: false,
+                rightInclusive: false,
                 sampleM: critVal + 1,
                 sampleMDec: critValDec ? critValDec.plus(1).toString() : undefined,
                 rootCount: isLowerBound ? 0 : 1,
@@ -1485,21 +2016,38 @@ export function solveExtendedCaseEJ(
         caseId,
         rootCount: holds ? 1 : 0,
         badgeLabel: holds ? (isEn ? 'TRUE' : 'ĐÚNG') : isEn ? 'FALSE' : 'SAI',
-        equationText: `${qSym} ∈ [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]: f(x) ${opSym} ${formatSigDigits25(mDec)}`,
-        targetY: mVal,
-        targetYText25: formatSigDigits25(mDec),
-        targetLines: [{ y: mVal, label: `y = ${formatSigDigits25(mDec)}` }],
+        ineqConditionText: condStr,
+        minAttained: ext.minAttained,
+        maxAttained: ext.maxAttained,
+        equationText: `${qSym} ∈ ${intLabel}: f(x) ${opSym} ${rhsLabel} (= ${formatShort6(formatSigDigits25(rhsDec))})`,
+        targetY: rhsVal,
+        targetYText25: formatSigDigits25(rhsDec),
+        targetLines: [{ y: rhsVal, label: `y = ${formatShort6(formatSigDigits25(rhsDec))}` }],
         stageT: [],
         xRoots: [],
         evalOriginal: fNum,
-        evalTransformed: (x) => (x >= intLo - 1e-9 && x <= intHi + 1e-9 ? fNum(x) : NaN),
-        transformedLabel: `f(x) trên [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}]`,
-        warning: poleWarn,
-        explanation: `${qSym} ∈ [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}], f(x) ${opSym} m ⇔ ${condStr}`,
+        evalTransformed: (x) => {
+          const okL = Number.isFinite(intLo) ? (intLoIncl ? x >= intLo - 1e-9 : x > intLo + 1e-9) : true;
+          const okR = Number.isFinite(intHi) ? (intHiIncl ? x <= intHi + 1e-9 : x < intHi - 1e-9) : true;
+          return okL && okR ? fNum(x) : NaN;
+        },
+        transformedLabel: `f(x) trên ${ext.hasExcludedInside ? `D ∩ ${intLabel}` : intLabel}`,
+        warning: domainWarn,
+        explanation: `${qSym} ∈ ${ext.hasExcludedInside ? `D ∩ ${intLabel}` : intLabel}, f(x) ${opSym} ${rhsLabel} ⇔ ${condStr}`,
         extraNotes: [
-          `min f trên [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}] = ${fmtBoundD(ext.minVal, ext.minValDec)}`,
-          `max f trên [${formatNumCompact(intLo, locale)}; ${formatNumCompact(intHi, locale)}] = ${fmtBoundD(ext.maxVal, ext.maxValDec)}`,
-          `${isEn ? 'Exact condition (25 sig. digits):' : 'Điều kiện chính xác (25 chữ số có nghĩa):'} ${condStr}`,
+          `${ext.minAttained ? 'min' : 'inf (không đạt)'} f trên D ∩ ${intLabel} = ${fmtBoundD(ext.minVal, ext.minValDec)}`,
+          `${ext.maxAttained ? 'max' : 'sup (không đạt)'} f trên D ∩ ${intLabel} = ${fmtBoundD(ext.maxVal, ext.maxValDec)}`,
+          `${boundName} = ${critDisp} ⇒ ${condStr}`,
+        ],
+        stepsText: [
+          `Bước 1: Xét trên D ∩ ${intLabel}${ext.hasExcludedInside ? ' (loại các điểm gián đoạn / đầu mút mở)' : ''}.`,
+          `Bước 2: ${ext.minAttained ? 'min' : 'inf'} = ${formatShort6(fmtBoundD(ext.minVal, ext.minValDec))}${ext.minAttained ? ' (đạt)' : ' (không đạt)'}; ${ext.maxAttained ? 'max' : 'sup'} = ${formatShort6(fmtBoundD(ext.maxVal, ext.maxValDec))}${ext.maxAttained ? ' (đạt)' : ' (không đạt)'}.`,
+          `Bước 3: ${qSym}: f(x) ${opSym} ${rhsLabel} ⇔ ${condStr}.`,
+        ],
+        stepsLatex: [
+          `\\text{Xét trên } D \\cap ${intLabel.replace(/−∞/g, '-\\infty').replace(/\+∞/g, '+\\infty')}`,
+          `${ext.minAttained ? '\\min' : '\\inf'} f = ${formatShort6(fmtBoundD(ext.minVal, ext.minValDec))}, \\quad ${ext.maxAttained ? '\\max' : '\\sup'} f = ${formatShort6(fmtBoundD(ext.maxVal, ext.maxValDec))}`,
+          `${qSym}: f(x) ${op === '>=' ? '\\ge' : op === '<=' ? '\\le' : op} ${rhsLabel} \\iff ${condStr.replace(/≤/g, '\\le ').replace(/≥/g, '\\ge ')}`,
         ],
         discussion,
       };
@@ -1511,32 +2059,50 @@ export function solveExtendedCaseEJ(
         const y = fNum(x);
         return Number.isFinite(y) ? Math.abs(y + mVal) : NaN;
       };
-      // Theoretical extrema count: (# real local extrema of f) + (# sign-changing roots of f(x) = -m NOT equal to an extremum of f)
+      // Correct formula: (# extrema of f) + (# odd-multiplicity roots of g(x) = f(x) + m = 0 NOT at an extremum/discontinuity of f)
+      const fExt = findAllLocalExtrema(fNum, -Infinity, Infinity, critXs);
       const countAtM = (mm: number, mmDec?: BigDValue) => {
-        const fExt = countLocalExtremaNum(fNum, MATH_LO, MATH_HI, critXs);
-        const r = solveLevelSetDecimal(fNum, fDec, (mmDec ?? new BigD(mm)).neg(), {
-          domainSpans: spans,
-          hintXs: critXs,
-        });
+        const gNum = (x: number) => {
+          const y = fNum(x);
+          return Number.isFinite(y) ? y + mm : NaN;
+        };
+        const r = solveLevelSetDecimal(
+          fNum,
+          fDec,
+          (mmDec ?? new BigD(mm)).neg(),
+          solveOptsBase()
+        );
+        if (r.infinite) {
+          return {
+            count: 'Inf' as const,
+            xs: [] as number[],
+            origCount: fExt.count,
+            zeroCount: 0,
+            periodicFam: r.periodicFamilyText,
+          };
+        }
         const signChangeZeros: number[] = [];
         for (const pt of r.roots) {
           const xn = pt.xDec.toNumber();
           const onExt = fExt.xs.some((ex) => Math.abs(ex - xn) < 1e-4);
-          if (!onExt && isSignChangeAt(fNum, xn)) {
+          if (onExt) continue;
+          // FIX BUG (a): check sign change of g(x) = f(x) + m (NOT f(x)!)
+          if (isSignChangeAt(gNum, xn)) {
             signChangeZeros.push(snapZeroNum(xn));
           }
         }
         const allExtXs = uniqSortedNums([...fExt.xs, ...signChangeZeros]);
         return {
-          count: r.infinite ? ('Inf' as const) : allExtXs.length,
+          count: allExtXs.length,
           xs: allExtXs,
           origCount: fExt.count,
           zeroCount: signChangeZeros.length,
+          periodicFam: undefined as string | undefined,
         };
       };
 
       const cur = countAtM(mVal, mDec);
-      const thresholdsD = uniqSortedBigD(critYsDec.map((y) => y.neg()), new BigD('1e-18')).slice(0, 14);
+      const thresholdsD = uniqSortedBigD(critYsDec.map((y) => y.neg()), new BigD('1e-18'));
       const discussion: AdvancedDiscussionRow[] = options?.skipDiscussion
         ? []
         : buildDiscussionFromThresholds(
@@ -1547,15 +2113,14 @@ export function solveExtendedCaseEJ(
                 rootCount: s.count,
                 note:
                   s.count === 'Inf'
-                    ? isEn
-                      ? 'Constant zero branch'
-                      : 'Nhánh hằng bằng 0'
+                    ? isEn ? 'Infinite extrema' : 'Vô số cực trị'
                     : isEn
-                      ? `${s.count} extrema (${s.origCount} of f + ${s.zeroCount} Ox cuts)`
-                      : `${s.count} cực trị (${s.origCount} của f + ${s.zeroCount} cắt Ox đổi dấu)`,
+                      ? `${s.count} extrema (${s.origCount} of f + ${s.zeroCount} sign-change cuts)`
+                      : `${s.count} cực trị (${s.origCount} của f + ${s.zeroCount} nghiệm bội lẻ f+m=0)`,
               };
             },
-            locale
+            locale,
+            { mergeSameCount: true }
           );
 
       return {
@@ -1564,12 +2129,8 @@ export function solveExtendedCaseEJ(
         rootCount: cur.count,
         badgeLabel:
           cur.count === 'Inf'
-            ? isEn
-              ? 'Extrema: ∞'
-              : 'Số cực trị: ∞'
-            : isEn
-              ? `Extrema: ${cur.count}`
-              : `Số cực trị: ${cur.count}`,
+            ? isEn ? 'Extrema: ∞' : 'Số cực trị: ∞'
+            : isEn ? `Extrema: ${cur.count}` : `Số cực trị: ${cur.count}`,
         equationText: `y = |f(x) + ${formatNumCompact(mVal, locale)}|`,
         targetY: null,
         targetLines: [],
@@ -1584,7 +2145,16 @@ export function solveExtendedCaseEJ(
         evalTransformed: evalT,
         plotRootsAtOwnY: true,
         transformedLabel: `|f(x) + ${formatNumCompact(mVal, locale)}|`,
-        explanation: `${isEn ? 'Extrema of' : 'Số cực trị của'} |f(x) + ${formatNumCompact(mVal, locale)}|: ${cur.count} (${cur.origCount} ${isEn ? 'from f' : 'từ f'} + ${cur.zeroCount} ${isEn ? 'sign-changing cuts with y=0' : 'giao điểm đổi dấu với y=0'})`,
+        explanation: `${isEn ? 'Extrema of' : 'Số cực trị của'} |f(x) + ${formatNumCompact(mVal, locale)}|: ${cur.count} (${cur.origCount} ${isEn ? 'of f' : 'của f'} + ${cur.zeroCount} ${isEn ? 'sign-change roots of f(x)+m=0' : 'nghiệm đổi dấu của f(x)+m=0'})`,
+        stepsText: [
+          `Bước 1: Hàm f(x) có ${cur.origCount} cực trị trên D.`,
+          `Bước 2: Xét phương trình g(x) = f(x) + m = 0 (m = ${formatNumCompact(mVal, locale)}) → ${cur.zeroCount} nghiệm bội lẻ không trùng cực trị.`,
+          `Bước 3: Tổng số cực trị của |f(x) + m| = ${cur.origCount} + ${cur.zeroCount} = ${cur.count}.`,
+        ],
+        stepsLatex: [
+          `S_{|f(x)+m|} = S_{f} + S_{\\text{lẻ}}(f(x)+m=0 \\setminus E_f)`,
+          `= ${cur.origCount} + ${cur.zeroCount} = ${cur.count}`,
+        ],
         discussion,
       };
     }
@@ -1594,40 +2164,21 @@ export function solveExtendedCaseEJ(
         const y = fNum(Math.abs(x));
         return Number.isFinite(y) ? y + mVal : NaN;
       };
-      const posExt = countLocalExtremaNum(
+      const posExt = findAllLocalExtrema(
         fNum,
         0,
-        MATH_HI,
-        critXs.filter((x) => x >= 0)
+        Infinity,
+        critXs.filter((x) => x > 0)
       );
       const strictPosXs = posExt.xs.filter((x) => x > 1e-4);
-      const zeroVal = fNum(0);
-      const zeroDefined =
-        Number.isFinite(zeroVal) &&
-        Number.isFinite(fNum(1e-2)) &&
-        Math.abs(fNum(1e-2) - zeroVal) > 1e-10;
+      // Exact rule: +1 iff f continuous at 0 and monotone on a right neighborhood (0, δ)
+      const hasCornerAt0 = checkAbsCornerExtremumAt(0);
       const allXs: number[] = [];
       for (const px of strictPosXs) allXs.push(-px, px);
-      if (zeroDefined) allXs.push(0);
+      if (hasCornerAt0) allXs.push(0);
       allXs.sort((a, b) => a - b);
 
-      // Verify x=0 actually changes direction (always true if f has nonzero one-sided derivative or is finite on both sides)
       const count = allXs.length;
-      const discussion: AdvancedDiscussionRow[] = [
-        {
-          id: 'j_all',
-          label: isEn ? 'm ∈ (−∞, +∞)' : 'm ∈ (−∞; +∞)',
-          type: 'interval',
-          minBound: '-Inf',
-          maxBound: '+Inf',
-          sampleM: 0,
-          rootCount: count,
-          summaryText: isEn
-            ? `${count} extrema (independent of vertical shift m)`
-            : `${count} cực trị (không đổi theo tịnh tiến dọc m)`,
-        },
-      ];
-
       return {
         supported: true,
         caseId,
@@ -1647,7 +2198,271 @@ export function solveExtendedCaseEJ(
         evalTransformed: evalT,
         plotRootsAtOwnY: true,
         transformedLabel: `f(|x|) + ${formatNumCompact(mVal, locale)}`,
-        explanation: `${isEn ? 'Extrema of' : 'Số cực trị của'} f(|x|) + m = 2·(${strictPosXs.length}) ${zeroDefined ? '+ 1 (tại x=0)' : ''} = ${count} (${isEn ? 'independent of m' : 'không phụ thuộc m'})`,
+        explanation: `${isEn ? 'Extrema of' : 'Số cực trị của'} f(|x|) + m = 2·${strictPosXs.length} ${hasCornerAt0 ? '+ 1 (tại x=0)' : '+ 0 (không tạo cực trị tại x=0)'} = ${count}`,
+        stepsText: [
+          `Bước 1: Đếm cực trị của f trên (0; +∞): có ${strictPosXs.length} điểm.`,
+          `Bước 2: Kiểm tra x = 0: ${hasCornerAt0 ? 'f liên tục tại 0 và đơn điệu lân cận phải → +1 cực trị tại x = 0' : 'không thỏa điều kiện cực trị tại 0 → +0'}.`,
+          `Bước 3: Số cực trị của f(|x|) + m = 2·${strictPosXs.length} + ${hasCornerAt0 ? 1 : 0} = ${count} (độc lập m).`,
+        ],
+        stepsLatex: [`S_{f(|x|)+m} = 2 \\cdot ${strictPosXs.length} + ${hasCornerAt0 ? 1 : 0} = ${count}`],
+        discussion: [
+          {
+            id: 'j_all',
+            label: isEn ? 'm ∈ (−∞, +∞)' : 'm ∈ (−∞; +∞)',
+            type: 'interval',
+            minBound: '-Inf',
+            maxBound: '+Inf',
+            leftInclusive: false,
+            rightInclusive: false,
+            sampleM: 0,
+            rootCount: count,
+            summaryText: isEn
+              ? `${count} extrema (independent of m)`
+              : `${count} cực trị (không phụ thuộc tịnh tiến dọc m)`,
+          },
+        ],
+      };
+    }
+
+    case 'J_extrema_abs_f_abs_x_plus_m': {
+      const evalT = (x: number) => {
+        const y = fNum(Math.abs(x));
+        return Number.isFinite(y) ? Math.abs(y + mVal) : NaN;
+      };
+      const posExt = findAllLocalExtrema(
+        fNum,
+        0,
+        Infinity,
+        critXs.filter((x) => x > 0)
+      );
+      const strictPosXs = posExt.xs.filter((x) => x > 1e-4);
+      const hasCorner0 = checkAbsCornerExtremumAt(0);
+      const baseXs = [...strictPosXs.flatMap((px) => [-px, px]), ...(hasCorner0 ? [0] : [])];
+
+      const countAtM = (mm: number, mmDec?: BigDValue) => {
+        const gNum = (x: number) => {
+          const y = fNum(Math.abs(x));
+          return Number.isFinite(y) ? y + mm : NaN;
+        };
+        const rPos = solveLevelSetDecimal(
+          fNum,
+          fDec,
+          (mmDec ?? new BigD(mm)).neg(),
+          solveOptsBase({ xMin: 0, xMax: Infinity, loInclusive: false })
+        );
+        if (rPos.infinite) return { count: 'Inf' as const, xs: [] as number[], extraZeros: 0 };
+        const extraZeros: number[] = [];
+        for (const pt of rPos.roots) {
+          const xn = pt.xDec.toNumber();
+          if (xn <= 1e-4) continue;
+          const onBase = strictPosXs.some((ex) => Math.abs(ex - xn) < 1e-4);
+          if (!onBase && isSignChangeAt(gNum, xn)) {
+            extraZeros.push(-snapZeroNum(xn), snapZeroNum(xn));
+          }
+        }
+        const allXs = uniqSortedNums([...baseXs, ...extraZeros]);
+        return { count: allXs.length, xs: allXs, extraZeros: extraZeros.length };
+      };
+
+      const cur = countAtM(mVal, mDec);
+      const posThD = critYsDec.filter((_, i) => (critXs[i] ?? -1) >= -1e-9).map((y) => y.neg());
+      const y0D = fDec(new BigD(0));
+      const allTh = uniqSortedBigD([...posThD, ...(isBigDFiniteReasonable(y0D) ? [y0D.neg()] : [])], new BigD('1e-18'));
+      const discussion: AdvancedDiscussionRow[] = options?.skipDiscussion
+        ? []
+        : buildDiscussionFromThresholds(
+            allTh,
+            (mm, mmDec) => {
+              const s = countAtM(mm, mmDec);
+              return {
+                rootCount: s.count,
+                note: s.count === 'Inf' ? 'Vô số cực trị' : `${s.count} cực trị (${baseXs.length} của f(|x|) + ${s.extraZeros} cắt Ox)`,
+              };
+            },
+            locale,
+            { mergeSameCount: true }
+          );
+
+      return {
+        supported: true,
+        caseId,
+        rootCount: cur.count,
+        badgeLabel: cur.count === 'Inf' ? 'Số cực trị: ∞' : `Số cực trị: ${cur.count}`,
+        equationText: `y = |f(|x|) + ${formatNumCompact(mVal, locale)}|`,
+        targetY: null,
+        targetLines: [],
+        stageT: [],
+        xRoots: cur.xs.map((x) => ({
+          xNum: x,
+          yTransformedNum: evalT(x),
+          xText25: formatSigDigits25(new BigD(x)),
+          isApprox: x !== 0,
+        })),
+        evalOriginal: fNum,
+        evalTransformed: evalT,
+        plotRootsAtOwnY: true,
+        transformedLabel: `|f(|x|) + ${formatNumCompact(mVal, locale)}|`,
+        explanation: `Số cực trị của |f(|x|) + ${formatNumCompact(mVal, locale)}|: ${cur.count} (${baseXs.length} từ f(|x|) + ${cur.extraZeros} nghiệm đổi dấu f(|x|)+m=0)`,
+        stepsLatex: [`S_{|f(|x|)+m|} = ${baseXs.length} + ${cur.extraZeros} = ${cur.count}`],
+        discussion,
+      };
+    }
+
+    case 'J_extrema_f_abs_x_minus_a_plus_m': {
+      const aShift = Number.isFinite(params.aVal) ? params.aVal : 0;
+      const evalT = (x: number) => {
+        const y = fNum(Math.abs(x - aShift));
+        return Number.isFinite(y) ? y + mVal : NaN;
+      };
+      const posExt = findAllLocalExtrema(
+        fNum,
+        0,
+        Infinity,
+        critXs.filter((x) => x > 0)
+      );
+      const strictPosXs = posExt.xs.filter((x) => x > 1e-4);
+      const hasCorner0 = checkAbsCornerExtremumAt(0);
+      const allXs: number[] = [];
+      for (const px of strictPosXs) allXs.push(aShift - px, aShift + px);
+      if (hasCorner0) allXs.push(aShift);
+      allXs.sort((a, b) => a - b);
+      const count = allXs.length;
+      return {
+        supported: true,
+        caseId,
+        rootCount: count,
+        badgeLabel: `Số cực trị: ${count}`,
+        equationText: `y = f(|x − ${formatNumCompact(aShift, locale)}|) + ${formatNumCompact(mVal, locale)}`,
+        targetY: null,
+        targetLines: [],
+        stageT: [],
+        xRoots: allXs.map((x) => ({
+          xNum: snapZeroNum(x),
+          yTransformedNum: evalT(x),
+          xText25: formatSigDigits25(new BigD(x)),
+          isApprox: Math.abs(x - aShift) > 1e-12,
+        })),
+        evalOriginal: fNum,
+        evalTransformed: evalT,
+        plotRootsAtOwnY: true,
+        transformedLabel: `f(|x − ${formatNumCompact(aShift, locale)}|) + ${formatNumCompact(mVal, locale)}`,
+        explanation: `Số cực trị của f(|x − ${formatNumCompact(aShift, locale)}|) + m = 2·${strictPosXs.length} + ${hasCorner0 ? 1 : 0} = ${count} (đối xứng qua x = ${formatNumCompact(aShift, locale)})`,
+        stepsLatex: [`S_{f(|x-${aShift}|)+m} = 2 \\cdot ${strictPosXs.length} + ${hasCorner0 ? 1 : 0} = ${count}`],
+        discussion: [
+          {
+            id: 'j_shift_all',
+            label: isEn ? 'm ∈ (−∞, +∞)' : 'm ∈ (−∞; +∞)',
+            type: 'interval',
+            minBound: '-Inf',
+            maxBound: '+Inf',
+            leftInclusive: false,
+            rightInclusive: false,
+            sampleM: 0,
+            rootCount: count,
+            summaryText: `${count} cực trị (không đổi theo m)`,
+          },
+        ],
+      };
+    }
+
+    case 'J_extrema_abs_f_u_plus_m': {
+      const uComp = compileInnerU(params.uExpr);
+      if (!uComp.ok || !uComp.evalNum || !uComp.evalDec) {
+        return {
+          supported: false,
+          unsupportedReason: uComp.error ?? (isEn ? 'Invalid u(x).' : 'Biểu thức u(x) không hợp lệ.'),
+          caseId,
+          rootCount: 'Unsupported',
+          equationText: meta.formula,
+          targetY: null,
+          targetLines: [],
+          stageT: [],
+          xRoots: [],
+          evalOriginal: fNum,
+          evalTransformed: null,
+          transformedLabel: meta.formula,
+          explanation: isEn ? 'Invalid u(x).' : 'u(x) chưa hợp lệ.',
+          discussion: [],
+        };
+      }
+      const uNum = uComp.evalNum;
+      const uDec = uComp.evalDec;
+      const fuNum = (x: number) => {
+        const uv = uNum(x);
+        return Number.isFinite(uv) ? fNum(uv) : NaN;
+      };
+      const fuDec = (x: BigDValue): BigDValue | null => {
+        const uv = uDec(x);
+        return isBigDFiniteReasonable(uv) ? fDec(uv) : null;
+      };
+      const evalT = (x: number) => {
+        const y = fuNum(x);
+        return Number.isFinite(y) ? Math.abs(y + mVal) : NaN;
+      };
+      const fuExt = findAllLocalExtrema(fuNum, MATH_LO, MATH_HI);
+      const countAtM = (mm: number, mmDec?: BigDValue) => {
+        const gNum = (x: number) => {
+          const y = fuNum(x);
+          return Number.isFinite(y) ? y + mm : NaN;
+        };
+        const r = solveLevelSetDecimal(fuNum, fuDec, (mmDec ?? new BigD(mm)).neg(), {
+          xMin: MATH_LO,
+          xMax: MATH_HI,
+        });
+        if (r.infinite) return { count: 'Inf' as const, xs: [] as number[], zeroCount: 0 };
+        const signZeros: number[] = [];
+        for (const pt of r.roots) {
+          const xn = pt.xDec.toNumber();
+          if (fuExt.xs.some((ex) => Math.abs(ex - xn) < 1e-4)) continue;
+          if (isSignChangeAt(gNum, xn)) signZeros.push(snapZeroNum(xn));
+        }
+        const allXs = uniqSortedNums([...fuExt.xs, ...signZeros]);
+        return { count: allXs.length, xs: allXs, zeroCount: signZeros.length };
+      };
+      const cur = countAtM(mVal, mDec);
+      const fuExtVals = fuExt.xs
+        .map((x) => fuDec(new BigD(x)))
+        .filter((v): v is BigDValue => isBigDFiniteReasonable(v))
+        .map((v) => v.neg());
+      const thD = uniqSortedBigD([...fuExtVals, ...critYsDec.map((y) => y.neg())], new BigD('1e-18'));
+      const discussion: AdvancedDiscussionRow[] = options?.skipDiscussion
+        ? []
+        : buildDiscussionFromThresholds(
+            thD,
+            (mm, mmDec) => {
+              const s = countAtM(mm, mmDec);
+              return {
+                rootCount: s.count,
+                note: s.count === 'Inf' ? 'Vô số cực trị' : `${s.count} cực trị (${fuExt.count} của f(u) + ${s.zeroCount} cắt Ox)`,
+              };
+            },
+            locale,
+            { mergeSameCount: true }
+          );
+      return {
+        supported: true,
+        caseId,
+        rootCount: cur.count,
+        badgeLabel: cur.count === 'Inf' ? 'Số cực trị: ∞' : `Số cực trị: ${cur.count}`,
+        equationText: `y = |f(${params.uExpr}) + ${formatNumCompact(mVal, locale)}|`,
+        targetY: null,
+        targetLines: [],
+        stageT: [],
+        xRoots: cur.xs.map((x) => ({
+          xNum: x,
+          yTransformedNum: evalT(x),
+          xText25: formatSigDigits25(new BigD(x)),
+          isApprox: true,
+        })),
+        evalOriginal: fNum,
+        evalTransformed: evalT,
+        plotRootsAtOwnY: true,
+        transformedLabel: `|f(${params.uExpr}) + ${formatNumCompact(mVal, locale)}|`,
+        warning: uComp.isPeriodic
+          ? 'u(x) tuần hoàn: đang xét trong cửa sổ [−40; 40] (kết quả số).'
+          : undefined,
+        explanation: `Số cực trị của |f(${params.uExpr}) + ${formatNumCompact(mVal, locale)}|: ${cur.count} (${fuExt.count} của f(u) + ${cur.zeroCount} cắt Ox đổi dấu)`,
+        stepsLatex: [`S_{|f(u(x))+m|} = ${fuExt.count} + ${cur.zeroCount} = ${cur.count}`],
         discussion,
       };
     }

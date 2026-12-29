@@ -5,12 +5,32 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Trần Văn Khoa UI theme tokens */
+    --bg: #0E1013;
+    --surface: #15181D;
+    --surface-elevated: #1C2027;
+    --surface-hover: #232831;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.15);
+    --text: #F2F4F7;
+    --text-secondary: #9BA3B0;
+    --text-muted: #788292;
+    --accent: #1C7D8A;
+    --accent-hover: #23909F;
+    --accent-text: #62C3CF;
+    --positive: #5BB98C;
+    --negative: #DC7B84;
+    --highlight: #E0B46A;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #070b14;
-    color: #e2e8f0;
+    background-color: var(--bg);
+    color: var(--text);
   }
 
   h1, h2, h3, .font-display {
@@ -30,7 +50,7 @@
 .math-scroll {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+  scrollbar-color: rgba(113, 113, 122, 0.45) transparent;
 }
 
 .math-scroll::-webkit-scrollbar {
@@ -38,6 +58,75 @@
 }
 
 .math-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(100, 116, 139, 0.35);
-  border-radius: 9999px;
+  background-color: rgba(113, 113, 122, 0.45);
+  border-radius: 4px;
+}
+
+/* ===== VIỀN ỐNG DELAUNAY: ôm header + nội dung; đáy ống ngay dưới bảng điểm đặc biệt ===== */
+:root {
+  --frame: 30px;
+}
+
+.workspace-core {
+  position: relative;
+  padding: var(--frame);
+}
+
+.workspace-core > main {
+  width: 100%;
+  padding-bottom: 0;
+}
+
+.workspace-core > main > :last-child {
+  margin-bottom: 0;
+}
+
+#vtf-border {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 35;
+}
+
+#vtf-clock {
+  position: absolute;
+  left: 50%;
+  bottom: 12.5px;
+  transform: translate(-50%, 50%);
+  z-index: 36;
+  pointer-events: none;
+  color: #fff;
+  background: #0b0d10;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 1px 14px;
+  font: 600 14px/20px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  white-space: pre;
+}
+
+@media (max-width: 640px) {
+  :root {
+    --frame: 20px;
+  }
+
+  #vtf-clock {
+    bottom: 8px;
+    font-size: 12px;
+    line-height: 16px;
+  }
+}
+
+@media print {
+  .workspace-core {
+    padding: 0;
+  }
+
+  #vtf-border,
+  #vtf-clock {
+    display: none;
+  }
 }

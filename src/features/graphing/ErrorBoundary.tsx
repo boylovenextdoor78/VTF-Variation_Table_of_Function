@@ -49,23 +49,23 @@ export class GraphErrorBoundary extends Component<
 
     const isEn = this.props.locale === 'en';
     return (
-      <div className="p-6">
-        <div className="rounded-lg border border-rose-500/40 bg-slate-950/80 p-5 space-y-3">
+      <div className="p-5">
+        <div className="rounded-[14px] border border-[#DC7B84]/30 bg-[#15181D] p-5 space-y-3">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" aria-hidden="true" />
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC7B84]" aria-hidden="true" />
             <div className="space-y-1.5 min-w-0">
-              <h3 className="font-display text-sm font-semibold text-rose-300">
+              <h3 className="font-display text-sm font-semibold text-[#DC7B84]">
                 {isEn
                   ? 'Function Graphing module encountered an error'
                   : 'Phân hệ Đồ thị hàm số gặp sự cố hiển thị'}
               </h3>
-              <p className="text-xs leading-relaxed text-slate-300">
+              <p className="text-xs leading-relaxed text-[#9BA3B0]">
                 {isEn
                   ? 'The variation table and algebraic analysis remain intact. You can retry or reset saved graph settings.'
                   : 'Bảng biến thiên và dữ liệu phân tích đại số vẫn an toàn. Bạn có thể thử lại hoặc đặt lại cấu hình đồ thị.'}
               </p>
               {this.state.errorMessage && (
-                <p className="font-mono text-[11px] text-slate-400 break-all">
+                <p className="font-mono text-[11px] text-[#788292] break-all">
                   {this.state.errorMessage}
                 </p>
               )}
@@ -76,14 +76,14 @@ export class GraphErrorBoundary extends Component<
             <button
               type="button"
               onClick={this.handleRetry}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:text-white transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-[6px] border border-white/[0.08] bg-[#1C2027] px-3 py-1.5 text-xs font-medium text-[#F2F4F7] hover:border-white/[0.15] hover:bg-[#232831] transition-colors whitespace-nowrap"
             >
               {isEn ? 'Retry' : 'Thử lại'}
             </button>
             <button
               type="button"
               onClick={this.handleResetAndRetry}
-              className="inline-flex items-center gap-1.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-[6px] border border-[#62C3CF]/35 bg-[#1C7D8A]/20 px-3 py-1.5 text-xs font-medium text-[#62C3CF] hover:bg-[#1C7D8A]/30 transition-colors whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               {isEn ? 'Reset Graph Settings' : 'Đặt lại cài đặt đồ thị'}

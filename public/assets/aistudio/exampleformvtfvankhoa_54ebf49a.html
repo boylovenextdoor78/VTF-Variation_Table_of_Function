@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VTFs — Variation Table of Functions</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0E1013;
+      --surface: #15181D;
+      --surface-elevated: #1C2027;
+      --surface-hover: #232831;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.15);
+      --text: #F2F4F7;
+      --text-secondary: #9BA3B0;
+      --text-muted: #788292;
+      --accent: #1C7D8A;
+      --accent-hover: #23909F;
+      --accent-text: #62C3CF;
+      --positive: #5BB98C;
+      --negative: #DC7B84;
+      --highlight: #E0B46A;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      --font-math: "Cambria Math", "STIX Two Math", "Times New Roman", Georgia, serif;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      min-height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      padding-bottom: 8px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    .brand-code {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .brand-sep {
+      color: var(--text-muted);
+    }
+
+    .brand-name {
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    .nav-link {
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-link:hover {
+      background: var(--surface-elevated);
+      color: var(--text);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .select-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .select-wrap::after {
+      content: "";
+      position: absolute;
+      right: 11px;
+      top: 50%;
+      width: 5px;
+      height: 5px;
+      border-right: 1.5px solid var(--text-secondary);
+      border-bottom: 1.5px solid var(--text-secondary);
+      transform: translateY(-65%) rotate(45deg);
+      pointer-events: none;
+    }
+
+    .select-control {
+      appearance: none;
+      -webkit-appearance: none;
+      height: 36px;
+      padding: 0 30px 0 11px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .select-control:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .select-control:focus-visible {
+      outline: none;
+      border-color: var(--accent-text);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .btn:focus-visible {
+      outline: none;
+      border-color: var(--accent-text);
+    }
+
+    .btn-primary {
+      height: 46px;
+      padding: 0 24px;
+      background: var(--accent);
+      border-color: transparent;
+      border-radius: var(--radius-md);
+      color: #FFFFFF;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: transparent;
+    }
+
+    .btn-text {
+      height: 28px;
+      padding: 0 9px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-text:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .main {
+      flex: 1;
+      padding: 20px 0 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .form-top {
+      padding: 16px;
+      display: flex;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .expr-box {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      height: 46px;
+      padding: 0 14px;
+      gap: 10px;
+      transition: border-color 0.15s ease;
+    }
+
+    .expr-box:focus-within {
+      border-color: var(--accent-text);
+    }
+
+    .expr-prefix {
+      font-family: var(--font-mono);
+      font-size: 14.5px;
+      color: var(--text-secondary);
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    .expr-input {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      font-family: var(--font-mono);
+      font-size: 15px;
+      color: var(--text);
+    }
+
+    .expr-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .form-bar {
+      padding: 12px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .keypad {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .key-btn {
+      min-width: 40px;
+      height: 34px;
+      padding: 0 10px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--text);
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .key-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .controls-inline {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .inline-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .inline-label {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .controls-inline .select-control {
+      height: 34px;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1.25fr 1fr 0.85fr;
+    }
+
+    .summary-col {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .summary-col + .summary-col {
+      border-left: 1px solid var(--border);
+    }
+
+    .summary-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .math-display {
+      font-family: var(--font-math);
+      font-size: 19px;
+      line-height: 1.3;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      min-height: 40px;
+    }
+
+    .math-display--accent {
+      color: var(--accent-text);
+    }
+
+    .math-var {
+      font-style: italic;
+    }
+
+    .frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      font-size: 0.82em;
+      line-height: 1.25;
+      margin: 0 2px;
+    }
+
+    .frac-num {
+      padding: 0 4px 2px;
+      border-bottom: 1px solid currentColor;
+    }
+
+    .frac-den {
+      padding: 2px 4px 0;
+    }
+
+    .summary-sub {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .workspace-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 18px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .tab-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .tab-item {
+      position: relative;
+    }
+
+    .tab-item input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .tab-label {
+      display: inline-flex;
+      align-items: center;
+      height: 46px;
+      padding: 0 12px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .tab-label:hover {
+      color: var(--text);
+    }
+
+    .tab-item input:checked + .tab-label {
+      color: var(--text);
+      border-bottom-color: var(--accent-text);
+    }
+
+    .workspace-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+    }
+
+    .workspace-toolbar {
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .seg-option {
+      position: relative;
+    }
+
+    .seg-option input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .seg-label {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .seg-label:hover {
+      color: var(--text);
+    }
+
+    .seg-option input:checked + .seg-label {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .zoom-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      height: 34px;
+      overflow: hidden;
+    }
+
+    .zoom-btn {
+      width: 32px;
+      height: 100%;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 15px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .zoom-btn:hover {
+      background: var(--surface-elevated);
+      color: var(--text);
+    }
+
+    .zoom-val {
+      min-width: 50px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      line-height: 32px;
+    }
+
+    .workspace-stage {
+      background: var(--bg);
+      padding: 28px 20px;
+      overflow-x: auto;
+    }
+
+    .vt-table {
+      width: 100%;
+      min-width: 540px;
+      max-width: 660px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      display: grid;
+      grid-template-columns: 76px 48px 1fr 44px 1fr 80px 1fr 48px;
+      overflow: hidden;
+    }
+
+    .vt-cell {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-math);
+      font-size: 16px;
+      color: var(--text);
+    }
+
+    .vt-row-x {
+      height: 44px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .vt-row-df {
+      height: 44px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .vt-row-fx {
+      height: 164px;
+    }
+
+    .vt-head {
+      font-style: italic;
+      font-weight: 600;
+      border-right: 1px solid var(--border-strong);
+      background: var(--surface-elevated);
+    }
+
+    .vt-inf {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .vt-crit {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--highlight);
+    }
+
+    .vt-sign-neg {
+      font-family: var(--font-mono);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--negative);
+    }
+
+    .vt-sign-pos {
+      font-family: var(--font-mono);
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--positive);
+    }
+
+    .vt-zero {
+      position: relative;
+      font-family: var(--font-mono);
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .vt-zero::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      border-left: 1px dashed var(--border-strong);
+      z-index: 0;
+    }
+
+    .vt-zero span {
+      position: relative;
+      z-index: 1;
+      background: var(--surface);
+      padding: 2px 4px;
+    }
+
+    .vt-bar-wrap {
+      align-items: stretch;
+      padding: 0;
+    }
+
+    .vt-double-bar {
+      width: 5px;
+      height: calc(100% + 1px);
+      border-left: 1px solid var(--text-secondary);
+      border-right: 1px solid var(--text-secondary);
+      display: block;
+    }
+
+    .vt-edge-top {
+      align-items: flex-start;
+      padding-top: 16px;
+    }
+
+    .vt-edge-bottom {
+      align-items: flex-end;
+      padding-bottom: 16px;
+    }
+
+    .vt-asym {
+      display: grid;
+      grid-template-columns: 1fr 5px 1fr;
+      align-items: stretch;
+      padding: 0;
+    }
+
+    .vt-asym-left {
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding: 16px 8px 0 0;
+    }
+
+    .vt-asym-right {
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      padding: 0 0 16px 8px;
+    }
+
+    .vt-arrow-cell {
+      position: relative;
+    }
+
+    .vt-arrow {
+      position: relative;
+      width: 104px;
+      height: 1.5px;
+      background: currentColor;
+      display: block;
+    }
+
+    .vt-arrow::after {
+      content: "";
+      position: absolute;
+      right: 1px;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      border-top: 1.5px solid currentColor;
+      border-right: 1.5px solid currentColor;
+      transform: translateY(-50%) rotate(45deg);
+    }
+
+    .vt-arrow--down {
+      color: var(--negative);
+      transform: rotate(43deg);
+    }
+
+    .vt-arrow--up {
+      color: var(--positive);
+      transform: rotate(-43deg);
+    }
+
+    .section-switch {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 4px;
+      gap: 4px;
+    }
+
+    .switch-opt {
+      position: relative;
+    }
+
+    .switch-opt input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .switch-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 38px;
+      padding: 6px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .switch-label:hover {
+      color: var(--text);
+    }
+
+    .switch-opt input:checked + .switch-label {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .count-pill {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .switch-opt input:checked + .switch-label .count-pill {
+      color: var(--accent-text);
+    }
+
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .section-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      padding: 0 2px;
+    }
+
+    .asymptote-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .asymptote-item {
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .asymptote-item + .asymptote-item {
+      border-left: 1px solid var(--border);
+    }
+
+    .asymptote-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .asymptote-label {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .asymptote-math {
+      font-family: var(--font-math);
+      font-size: 18px;
+      color: var(--text);
+    }
+
+    .points-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .point-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .point-head {
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .point-title {
+      font-family: var(--font-mono);
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .point-tag {
+      color: var(--highlight);
+    }
+
+    .point-role {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .point-row {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .point-row-main {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .point-row-label {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .point-value {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      color: var(--text);
+      word-break: break-all;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 14px 0;
+    }
+
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .footer-brand {
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    @media (max-width: 960px) {
+      .summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .summary-col:nth-child(odd) {
+        border-left: none;
+      }
+
+      .summary-col:nth-child(n + 3) {
+        border-top: 1px solid var(--border);
+      }
+    }
+
+    @media (max-width: 780px) {
+      .asymptote-grid,
+      .points-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .asymptote-item + .asymptote-item {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+    }
+
+    @media (max-width: 640px) {
+      .container {
+        padding: 0 16px;
+      }
+
+      .form-top {
+        flex-direction: column;
+      }
+
+      .summary-grid,
+      .section-switch {
+        grid-template-columns: 1fr;
+      }
+
+      .summary-col + .summary-col {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-group">
+        <a href="#" class="brand">
+          <span class="brand-code">VTFs</span>
+          <span class="brand-sep">—</span>
+          <span class="brand-name">Variation Table of Functions</span>
+        </a>
+        <a href="#" class="nav-link">Quy trình kỹ thuật</a>
+      </div>
+      <div class="topbar-actions">
+        <div class="select-wrap">
+          <select class="select-control" aria-label="Ngôn ngữ">
+            <option selected>Tiếng Việt</option>
+            <option>English</option>
+          </select>
+        </div>
+        <button type="button" class="btn">Ủng hộ dự án</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main">
+    <form class="panel" action="#" method="get">
+      <div class="form-top">
+        <div class="expr-box">
+          <label for="expr-input" class="expr-prefix">f(x) =</label>
+          <input
+            id="expr-input"
+            name="expression"
+            type="text"
+            class="expr-input"
+            value="(6x^3 - 9x - 3)/(x - 1)"
+            placeholder="Nhập biểu thức hàm số theo biến x"
+            autocomplete="off"
+            spellcheck="false"
+          >
+        </div>
+        <button type="submit" class="btn btn-primary">Phân tích</button>
+      </div>
+
+      <div class="form-bar">
+        <div class="keypad" role="group" aria-label="Ký hiệu toán học">
+          <button type="button" class="key-btn">√</button>
+          <button type="button" class="key-btn">|·|</button>
+          <button type="button" class="key-btn">x²</button>
+          <button type="button" class="key-btn">π</button>
+          <button type="button" class="key-btn">ln</button>
+          <button type="button" class="key-btn">sin</button>
+          <button type="button" class="key-btn">cos</button>
+          <button type="button" class="key-btn">tan</button>
+        </div>
+
+        <div class="controls-inline">
+          <div class="inline-field">
+            <label for="domain-select" class="inline-label">Miền</label>
+            <div class="select-wrap">
+              <select id="domain-select" name="domain" class="select-control">
+                <option selected>ℝ</option>
+                <option>(0; +∞)</option>
+                <option>[0; +∞)</option>
+                <option>[−π; π]</option>
+                <option>Tùy chỉnh</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="inline-field">
+            <label for="precision-select" class="inline-label">Chữ số</label>
+            <div class="select-wrap">
+              <select id="precision-select" name="precision" class="select-control">
+                <option>15</option>
+                <option selected>25</option>
+                <option>50</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="select-wrap">
+            <select name="preset" class="select-control" aria-label="Hàm mẫu">
+              <option selected>Hàm mẫu</option>
+              <option>Phân thức bậc 3 / bậc 1</option>
+              <option>Đa thức bậc 3</option>
+              <option>Hàm chứa căn thức</option>
+              <option>Hàm lượng giác</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </form>
+
+    <section class="panel" aria-label="Tóm tắt hàm số">
+      <div class="summary-grid">
+        <div class="summary-col">
+          <div class="summary-label">Hàm số</div>
+          <div class="math-display">
+            <span><span class="math-var">f</span>(<span class="math-var">x</span>) =</span>
+            <span class="frac">
+              <span class="frac-num">6<span class="math-var">x</span><sup>3</sup> − 9<span class="math-var">x</span> − 3</span>
+              <span class="frac-den"><span class="math-var">x</span> − 1</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="summary-col">
+          <div class="summary-label">Đạo hàm</div>
+          <div class="math-display">
+            <span><span class="math-var">f'</span>(<span class="math-var">x</span>) =</span>
+            <span class="frac">
+              <span class="frac-num">12<span class="math-var">x</span><sup>3</sup> − 18<span class="math-var">x</span><sup>2</sup> + 12</span>
+              <span class="frac-den"><span class="math-var">x</span><sup>2</sup> − 2<span class="math-var">x</span> + 1</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="summary-col">
+          <div class="summary-label">Tập xác định</div>
+          <div class="math-display math-display--accent">
+            <span><span class="math-var">D</span> = ℝ \ {1}</span>
+          </div>
+          <div class="summary-sub">(−∞; 1) ∪ (1; +∞)</div>
+        </div>
+
+        <div class="summary-col">
+          <div class="summary-label">Tập giá trị</div>
+          <div class="math-display">
+            <span>ℝ</span>
+          </div>
+          <div class="summary-sub">(−∞; +∞)</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Khung trực quan hóa">
+      <div class="workspace-head">
+        <div class="tab-bar" role="tablist">
+          <div class="tab-item">
+            <input type="radio" id="view-bbt" name="view-tab" checked>
+            <label for="view-bbt" class="tab-label">Bảng biến thiên</label>
+          </div>
+          <div class="tab-item">
+            <input type="radio" id="view-inter" name="view-tab">
+            <label for="view-inter" class="tab-label">Tương giao y = m</label>
+          </div>
+          <div class="tab-item">
+            <input type="radio" id="view-graph" name="view-tab">
+            <label for="view-graph" class="tab-label">Đồ thị hàm số</label>
+          </div>
+        </div>
+        <div class="workspace-actions">
+          <button type="button" class="btn">Sao chép</button>
+          <button type="button" class="btn">Xuất</button>
+        </div>
+      </div>
+
+      <div class="workspace-toolbar">
+        <div class="toolbar-group">
+          <div class="segmented" role="group" aria-label="Kiểu hiển thị miền gián đoạn">
+            <div class="seg-option">
+              <input type="radio" id="mode-split" name="domain-style" checked>
+              <label for="mode-split" class="seg-label">Tách miền</label>
+            </div>
+            <div class="seg-option">
+              <input type="radio" id="mode-hatch" name="domain-style">
+              <label for="mode-hatch" class="seg-label">Gạch chéo</label>
+            </div>
+          </div>
+
+          <div class="segmented" role="group" aria-label="Chế độ màu">
+            <div class="seg-option">
+              <input type="radio" id="theme-dark" name="canvas-theme" checked>
+              <label for="theme-dark" class="seg-label">Nền tối</label>
+            </div>
+            <div class="seg-option">
+              <input type="radio" id="theme-print" name="canvas-theme">
+              <label for="theme-print" class="seg-label">In học thuật</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="zoom-group" role="group" aria-label="Thu phóng">
+          <button type="button" class="zoom-btn" aria-label="Thu nhỏ">−</button>
+          <span class="zoom-val">100%</span>
+          <button type="button" class="zoom-btn" aria-label="Phóng to">+</button>
+        </div>
+      </div>
+
+      <div class="workspace-stage">
+        <div class="vt-table" role="img" aria-label="Bảng biến thiên của hàm số">
+          <div class="vt-cell vt-row-x vt-head">x</div>
+          <div class="vt-cell vt-row-x vt-inf">−∞</div>
+          <div class="vt-cell vt-row-x"></div>
+          <div class="vt-cell vt-row-x vt-crit">x₁</div>
+          <div class="vt-cell vt-row-x"></div>
+          <div class="vt-cell vt-row-x">1</div>
+          <div class="vt-cell vt-row-x"></div>
+          <div class="vt-cell vt-row-x vt-inf">+∞</div>
+
+          <div class="vt-cell vt-row-df vt-head">f'(x)</div>
+          <div class="vt-cell vt-row-df"></div>
+          <div class="vt-cell vt-row-df vt-sign-neg">−</div>
+          <div class="vt-cell vt-row-df vt-zero"><span>0</span></div>
+          <div class="vt-cell vt-row-df vt-sign-pos">+</div>
+          <div class="vt-cell vt-row-df vt-bar-wrap"><span class="vt-double-bar"></span></div>
+          <div class="vt-cell vt-row-df vt-sign-pos">+</div>
+          <div class="vt-cell vt-row-df"></div>
+
+          <div class="vt-cell vt-row-fx vt-head">f(x)</div>
+          <div class="vt-cell vt-row-fx vt-edge-top vt-inf">+∞</div>
+          <div class="vt-cell vt-row-fx vt-arrow-cell"><span class="vt-arrow vt-arrow--down"></span></div>
+          <div class="vt-cell vt-row-fx vt-edge-bottom vt-crit">y₁</div>
+          <div class="vt-cell vt-row-fx vt-arrow-cell"><span class="vt-arrow vt-arrow--up"></span></div>
+          <div class="vt-cell vt-row-fx vt-asym">
+            <div class="vt-asym-left"><span class="vt-inf">+∞</span></div>
+            <span class="vt-double-bar"></span>
+            <div class="vt-asym-right"><span class="vt-inf">−∞</span></div>
+          </div>
+          <div class="vt-cell vt-row-fx vt-arrow-cell"><span class="vt-arrow vt-arrow--up"></span></div>
+          <div class="vt-cell vt-row-fx vt-edge-top vt-inf">+∞</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="section-switch" role="tablist">
+      <div class="switch-opt">
+        <input type="radio" id="detail-crit" name="detail-tab" checked>
+        <label for="detail-crit" class="switch-label">
+          <span>Cực trị &amp; Tiệm cận</span>
+          <span class="count-pill">2</span>
+        </label>
+      </div>
+      <div class="switch-opt">
+        <input type="radio" id="detail-roots" name="detail-tab">
+        <label for="detail-roots" class="switch-label">
+          <span>Nghiệm f(x) = 0</span>
+          <span class="count-pill">3</span>
+        </label>
+      </div>
+    </div>
+
+    <section class="section-block">
+      <h2 class="section-title">Tiệm cận</h2>
+      <div class="panel asymptote-grid">
+        <div class="asymptote-item">
+          <div class="asymptote-info">
+            <span class="asymptote-label">Tiệm cận đứng</span>
+            <span class="asymptote-math"><span class="math-var">x</span> = 1</span>
+          </div>
+          <button type="button" class="btn-text">Sao chép</button>
+        </div>
+
+        <div class="asymptote-item">
+          <div class="asymptote-info">
+            <span class="asymptote-label">Tiệm cận cong</span>
+            <span class="asymptote-math"><span class="math-var">y</span> = 6<span class="math-var">x</span><sup>2</sup> + 6<span class="math-var">x</span> − 3</span>
+          </div>
+          <button type="button" class="btn-text">Sao chép</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <h2 class="section-title">Điểm đặc biệt</h2>
+      <div class="points-grid">
+        <article class="point-card">
+          <div class="point-head">
+            <div class="point-title">
+              <span class="point-tag">x₁</span> ≈ −0.6776506988...
+            </div>
+            <span class="point-role">Cực tiểu địa phương</span>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Hoành độ x₁</span>
+              <span class="point-value">-0.6776506988040599549626439</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Tung độ y₁ = f(x₁)</span>
+              <span class="point-value">-0.7342115473866458866485461</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+        </article>
+
+        <article class="point-card">
+          <div class="point-head">
+            <div class="point-title">x = 1</div>
+            <span class="point-role">Điểm gián đoạn vô cực</span>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Giới hạn trái</span>
+              <span class="point-value">lim(x → 1⁻) = +∞</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+
+          <div class="point-row">
+            <div class="point-row-main">
+              <span class="point-row-label">Giới hạn phải</span>
+              <span class="point-value">lim(x → 1⁺) = −∞</span>
+            </div>
+            <button type="button" class="btn-text">Sao chép</button>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span class="footer-brand">VTFs</span>
+      <span>Lê Hoàng Minh</span>
+    </div>
+  </footer>
+</body>
+</html>
