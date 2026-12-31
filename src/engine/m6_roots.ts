@@ -493,20 +493,36 @@ function refineRootInBracketDecimal(
     }
 
     let nextX: Decimal | null = null;
+    let newtonStep: Decimal | null = null;
+    let lastDfx: Decimal | null = null;
     if (dfn) {
       const dfx = dfn(x);
       if (dfx && !dfx.isZero()) {
-        const cand = x.sub(fx.div(dfx));
+        const stepDelta = fx.div(dfx);
+        const cand = x.sub(stepDelta);
         if (cand.gt(a) && cand.lt(b)) {
           nextX = cand;
+          newtonStep = stepDelta.abs();
+          lastDfx = dfx;
         }
       }
     }
     if (!nextX) {
       nextX = a.add(b).div(2);
     }
+    const nextFx = fn(nextX);
+    if (newtonStep && nextFx && lastDfx && newtonStep.lte(tol)) {
+      const signFlip = (fx.gt(0) && nextFx.lt(0)) || (fx.lt(0) && nextFx.gt(0));
+      const residErr = nextFx.abs().div(lastDfx.abs());
+      if (signFlip || nextFx.isZero() || residErr.lte(tol)) {
+        const err = nextFx.isZero()
+          ? new Cls(0)
+          : Decimal.max(newtonStep, residErr).mul(2);
+        return { root: nextX, errBound: err };
+      }
+    }
     x = nextX;
-    fx = fn(x);
+    fx = nextFx;
   }
 
   return { root: x, errBound: b.sub(a).abs() };
@@ -2871,7 +2887,7 @@ export function isolateRootsOnBoundedInterval(
       if (!snappedExact && !isHigherRadical) {
         const certAlg = certifyExactRealValue(root, Cls, displayPrecision, {
           allowPi: isTrigAst,
-          allowTwoRadicals: true,
+          allowTwoRadicals: !isTrigAst,
         });
         if (certAlg) {
           const fc = fnDec(certAlg.dec);

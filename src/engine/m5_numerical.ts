@@ -126,13 +126,20 @@ export function getRationalExponentPair(node: ASTNode): { p: number; q: number }
  * Evaluates AST at an exact Decimal x using high working precision.
  * Enforces strict real-domain checks (no silent NaN, no complex numbers).
  */
+const zeroTolCache = new Map<string, Decimal>();
+
 export function evalAstDecimal(
   node: ASTNode,
   x: Decimal,
   Cls: typeof Decimal,
   tolExponent = -35
 ): EvalDecimalResult {
-  const zeroTol = Cls.pow(10, tolExponent);
+  const tolKey = `${Cls.precision}:${tolExponent}`;
+  let zeroTol = zeroTolCache.get(tolKey);
+  if (!zeroTol) {
+    zeroTol = Cls.pow(10, tolExponent);
+    zeroTolCache.set(tolKey, zeroTol);
+  }
 
   const rec = (n: ASTNode): EvalDecimalResult => {
     switch (n.type) {

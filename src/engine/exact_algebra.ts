@@ -524,10 +524,6 @@ function findQuadraticIntegerRelations(val: Decimal, Cls: typeof Decimal): Array
     [0n, 0n, 1n, sV2],
   ];
 
-  const dot = (u: [bigint, bigint, bigint, bigint], w: [bigint, bigint, bigint, bigint]): number => {
-    return Number(u[0] * w[0] + u[1] * w[1] + u[2] * w[2] + u[3] * w[3]);
-  };
-
   // Standard 3-vector LLL with exact BigInt row operations
   const dim = 3;
   let k = 1;
@@ -548,12 +544,11 @@ function findQuadraticIntegerRelations(val: Decimal, Cls: typeof Decimal): Array
       for (let j = 0; j < i; j++) {
         const bj = B[j];
         if (bj < 1e-18) continue;
-        const mij = dot(basis[i], basis[j]) === 0
-          ? 0
-          : (Number(basis[i][0]) * gs[j][0] +
-              Number(basis[i][1]) * gs[j][1] +
-              Number(basis[i][2]) * gs[j][2] +
-              Number(basis[i][3]) * gs[j][3]) / bj;
+        const mij =
+          (Number(basis[i][0]) * gs[j][0] +
+            Number(basis[i][1]) * gs[j][1] +
+            Number(basis[i][2]) * gs[j][2] +
+            Number(basis[i][3]) * gs[j][3]) / bj;
         mu[i][j] = mij;
         w0 -= mij * gs[j][0];
         w1 -= mij * gs[j][1];
@@ -565,6 +560,7 @@ function findQuadraticIntegerRelations(val: Decimal, Cls: typeof Decimal): Array
     }
 
     // Size reduce basis[k] against j = k-1 .. 0
+    let modified = false;
     for (let j = k - 1; j >= 0; j--) {
       if (Math.abs(mu[k][j]) > 0.5) {
         const q = BigInt(Math.round(mu[k][j]));
@@ -575,40 +571,45 @@ function findQuadraticIntegerRelations(val: Decimal, Cls: typeof Decimal): Array
             basis[k][2] - q * basis[j][2],
             basis[k][3] - q * basis[j][3],
           ];
+          modified = true;
         }
       }
     }
 
-    // Recompute GS quickly for Lovasz condition at k
-    const gs2: Array<[number, number, number, number]> = [];
-    const B2: number[] = new Array(dim).fill(0);
-    const mu2: number[][] = Array.from({ length: dim }, () => new Array(dim).fill(0));
-    for (let i = 0; i <= k; i++) {
-      let w0 = Number(basis[i][0]);
-      let w1 = Number(basis[i][1]);
-      let w2 = Number(basis[i][2]);
-      let w3 = Number(basis[i][3]);
-      for (let j = 0; j < i; j++) {
-        const bj = B2[j];
-        if (bj < 1e-18) continue;
-        const mij =
-          (Number(basis[i][0]) * gs2[j][0] +
-            Number(basis[i][1]) * gs2[j][1] +
-            Number(basis[i][2]) * gs2[j][2] +
-            Number(basis[i][3]) * gs2[j][3]) /
-          bj;
-        mu2[i][j] = mij;
-        w0 -= mij * gs2[j][0];
-        w1 -= mij * gs2[j][1];
-        w2 -= mij * gs2[j][2];
-        w3 -= mij * gs2[j][3];
+    // Recompute GS for Lovasz condition at k only when basis[k] changed
+    let BCheck = B;
+    let muCheck = mu;
+    if (modified) {
+      const gs2: Array<[number, number, number, number]> = [];
+      BCheck = new Array(dim).fill(0);
+      muCheck = Array.from({ length: dim }, () => new Array(dim).fill(0));
+      for (let i = 0; i <= k; i++) {
+        let w0 = Number(basis[i][0]);
+        let w1 = Number(basis[i][1]);
+        let w2 = Number(basis[i][2]);
+        let w3 = Number(basis[i][3]);
+        for (let j = 0; j < i; j++) {
+          const bj = BCheck[j];
+          if (bj < 1e-18) continue;
+          const mij =
+            (Number(basis[i][0]) * gs2[j][0] +
+              Number(basis[i][1]) * gs2[j][1] +
+              Number(basis[i][2]) * gs2[j][2] +
+              Number(basis[i][3]) * gs2[j][3]) /
+            bj;
+          muCheck[i][j] = mij;
+          w0 -= mij * gs2[j][0];
+          w1 -= mij * gs2[j][1];
+          w2 -= mij * gs2[j][2];
+          w3 -= mij * gs2[j][3];
+        }
+        gs2.push([w0, w1, w2, w3]);
+        BCheck[i] = w0 * w0 + w1 * w1 + w2 * w2 + w3 * w3;
       }
-      gs2.push([w0, w1, w2, w3]);
-      B2[i] = w0 * w0 + w1 * w1 + w2 * w2 + w3 * w3;
     }
 
-    const lhs = B2[k];
-    const rhs = (0.75 - mu2[k][k - 1] * mu2[k][k - 1]) * B2[k - 1];
+    const lhs = BCheck[k];
+    const rhs = (0.75 - muCheck[k][k - 1] * muCheck[k][k - 1]) * BCheck[k - 1];
     if (lhs < rhs) {
       const tmp = basis[k];
       basis[k] = basis[k - 1];
@@ -711,13 +712,13 @@ export function recognizeTwoRadicalDecimal(
 ): CertifiedExactMatch | null {
   if (!val.isFinite() || val.abs().gt(1000)) return null;
 
-  const shiftDens = [1n, 2n, 3n, 4n, 6n];
-  const triedQ = new Set<string>();
+  const shiftDens = [1n, 2n, 3n, 4n];
+  const triedQ = new Set<string>(['0/1']);
   const approxCenter = Math.round(val.toNumber());
 
   const candidateShifts: QFrac[] = [{ num: 0n, den: 1n }];
   for (const f of shiftDens) {
-    const maxOffset = Number(f) * 6;
+    const maxOffset = Math.min(Number(f) * 2, 6);
     for (let n = approxCenter * Number(f) - maxOffset; n <= approxCenter * Number(f) + maxOffset; n++) {
       const q = qNorm(BigInt(n), f);
       const key = `${q.num}/${q.den}`;
@@ -831,12 +832,12 @@ export function certifyExactRealValue(
       }
     }
 
-    const piDens = [1n, 2n, 3n, 4n, 6n, 8n, 12n, 16n, 24n];
+    const piDens = [1n, 2n, 3n, 4n, 6n, 8n, 12n];
     const testedPi = new Set<string>();
     const vApprox = val.toNumber();
     for (const den of piDens) {
       const nCenter = Math.round((vApprox / Math.PI) * Number(den));
-      for (let off = -12; off <= 12; off++) {
+      for (let off = -4; off <= 4; off++) {
         const nInt = nCenter + off;
         if (nInt === 0) continue;
         const rPi = qNorm(BigInt(nInt), den);
@@ -846,7 +847,7 @@ export function certifyExactRealValue(
 
         const piTermDec = piDec.mul(rPi.num.toString()).div(rPi.den.toString());
         const rem = val.sub(piTermDec);
-        if (rem.abs().gt(50)) continue;
+        if (rem.abs().gt(20)) continue;
 
         // Fast check: rational remainder or pure sqrt(p/q) remainder
         const remRat = recognizeRationalDecimal(rem, Cls, 256n, certTol);
