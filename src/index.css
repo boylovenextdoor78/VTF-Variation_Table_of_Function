@@ -120,6 +120,35 @@
   }
 }
 
+/* ===== TYPOGRAPHY & FRACTION CLARITY FOR SUMMARY MATH CARDS ===== */
+.vtf-math-expr {
+  line-height: 1.4;
+}
+
+.vtf-math-expr .katex {
+  font-size: 1em;
+  line-height: 1.4;
+}
+
+.vtf-math-expr .katex-html {
+  display: inline-block;
+  padding-block: 3px;
+}
+
+/* Keep the horizontal fraction bar crisp & lighter than the enlarged numerator/denominator */
+.vtf-math-expr .katex .mfrac .frac-line {
+  border-bottom-width: max(1px, 0.045em);
+  min-height: 1px;
+}
+
+.vtf-math-expr--frac .katex {
+  font-size: 1.08em;
+}
+
+.vtf-math-expr--frac .katex-html {
+  padding-block: 5px;
+}
+
 @media print {
   .workspace-core {
     padding: 0;
@@ -128,5 +157,25 @@
   #vtf-border,
   #vtf-clock {
     display: none;
+  }
+
+  .vtf-summary-strip {
+    background: #ffffff !important;
+    border-color: #d4d4d8 !important;
+    color: #09090b !important;
+  }
+
+  .vtf-summary-strip .vtf-summary-cell {
+    border-color: #e4e4e7 !important;
+  }
+
+  .vtf-summary-strip .vtf-fn-badge {
+    background: #f4f4f5 !important;
+    border-color: #d4d4d8 !important;
+    color: #3f3f46 !important;
+  }
+
+  .vtf-summary-strip .vtf-math-expr {
+    color: #09090b !important;
   }
 }

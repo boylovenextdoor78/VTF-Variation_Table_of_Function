@@ -20,12 +20,37 @@ export function getDecimalClass(displayPrecision: PrecisionLevel, extraGuard = 2
   return Cls;
 }
 
+const piDecimalCache = new Map<number, Decimal>();
+const eDecimalCache = new Map<number, Decimal>();
+
 export function getPiDecimal(Cls: typeof Decimal): Decimal {
-  return Cls.acos(-1);
+  const key = Cls.precision;
+  let v = piDecimalCache.get(key);
+  if (!v) {
+    v = Cls.acos(-1);
+    piDecimalCache.set(key, v);
+  }
+  return v;
 }
 
 export function getEDecimal(Cls: typeof Decimal): Decimal {
-  return Cls.exp(1);
+  const key = Cls.precision;
+  let v = eDecimalCache.get(key);
+  if (!v) {
+    v = Cls.exp(1);
+    eDecimalCache.set(key, v);
+  }
+  return v;
+}
+
+function fastPositiveRatPow(absBase: Decimal, p: number, q: number, expVal: Decimal, Cls: typeof Decimal): Decimal {
+  if (q === 3 && Math.abs(p) <= 6) {
+    const r = absBase.cbrt();
+    const ap = Math.abs(p);
+    const mag = ap === 1 ? r : r.pow(ap);
+    return p < 0 ? new Cls(1).div(mag) : mag;
+  }
+  return Cls.pow(absBase, expVal);
 }
 
 export interface EvalDecimalResult {
@@ -210,7 +235,7 @@ export function evalAstDecimal(
         if (nthNode.n % 2 === 0 && v.lt(0)) {
           return { ok: false, domainError: `Biểu thức dưới căn bậc ${nthNode.n} âm` };
         }
-        const absRoot = Cls.pow(v.abs(), new Cls(1).div(nthNode.n));
+        const absRoot = nthNode.n === 3 ? v.abs().cbrt() : Cls.pow(v.abs(), new Cls(1).div(nthNode.n));
         return { ok: true, value: v.isNegative() ? absRoot.neg() : absRoot };
       }
 
@@ -244,7 +269,7 @@ export function evalAstDecimal(
             const ratExp = getRationalExponentPair(n.right);
             if (ratExp && ratExp.q > 0 && ratExp.q % 2 === 1) {
               if (l.isZero() && ratExp.p <= 0) return { ok: false, domainError: '0 mũ không dương' };
-              const absPow = Cls.pow(l.abs(), r);
+              const absPow = fastPositiveRatPow(l.abs(), ratExp.p, ratExp.q, r, Cls);
               const negSign = l.isNegative() && Math.abs(ratExp.p) % 2 === 1;
               return { ok: true, value: negSign ? absPow.neg() : absPow };
             }
@@ -503,8 +528,12 @@ export function evalAstInterval(
           const [a, b] = widen(rLo, rHi);
           return { lo: Decimal.max(new Cls(0), a), hi: b, defined: true, possiblyUndefined: iv.possiblyUndefined || iv.lo.lt(0) };
         }
-        const rLo = iv.lo.isNegative() ? Cls.pow(iv.lo.abs(), new Cls(1).div(nthNode.n)).neg() : Cls.pow(iv.lo, new Cls(1).div(nthNode.n));
-        const rHi = iv.hi.isNegative() ? Cls.pow(iv.hi.abs(), new Cls(1).div(nthNode.n)).neg() : Cls.pow(iv.hi, new Cls(1).div(nthNode.n));
+        const rLo = nthNode.n === 3
+          ? (iv.lo.isNegative() ? iv.lo.abs().cbrt().neg() : iv.lo.cbrt())
+          : (iv.lo.isNegative() ? Cls.pow(iv.lo.abs(), new Cls(1).div(nthNode.n)).neg() : Cls.pow(iv.lo, new Cls(1).div(nthNode.n)));
+        const rHi = nthNode.n === 3
+          ? (iv.hi.isNegative() ? iv.hi.abs().cbrt().neg() : iv.hi.cbrt())
+          : (iv.hi.isNegative() ? Cls.pow(iv.hi.abs(), new Cls(1).div(nthNode.n)).neg() : Cls.pow(iv.hi, new Cls(1).div(nthNode.n)));
         const [a, b] = widen(rLo, rHi);
         return { lo: a, hi: b, defined: true, possiblyUndefined: iv.possiblyUndefined };
       }
@@ -578,14 +607,14 @@ export function evalAstInterval(
               }
               const evalOdd = (v: Decimal): Decimal => {
                 if (v.isZero()) return new Cls(0);
-                const ap = Cls.pow(v.abs(), expVal);
+                const ap = fastPositiveRatPow(v.abs(), ratExp.p, ratExp.q, expVal, Cls);
                 return v.isNegative() && Math.abs(ratExp.p) % 2 === 1 ? ap.neg() : ap;
               };
               const v1 = evalOdd(l.lo);
               const v2 = evalOdd(l.hi);
               if (Math.abs(ratExp.p) % 2 === 0 && l.lo.lt(0) && l.hi.gt(0)) {
                 const maxAbs = Decimal.max(l.lo.abs(), l.hi.abs());
-                const vMax = Cls.pow(maxAbs, expVal);
+                const vMax = fastPositiveRatPow(maxAbs, ratExp.p, ratExp.q, expVal, Cls);
                 if (ratExp.p > 0) {
                   return { lo: new Cls(0), hi: widen(vMax, vMax)[1], defined: true, possiblyUndefined: pu };
                 }

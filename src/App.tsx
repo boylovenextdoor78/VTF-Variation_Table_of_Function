@@ -18,7 +18,7 @@ import { AccessibleMenu } from './components/AccessibleMenu';
 import { DelaunayFrameOverlay } from './components/DelaunayFrameOverlay';
 import { DonateQrModal } from './components/DonateQrModal';
 import { FooterDonateButton } from './components/DonateZaloBlock';
-import { MathTex } from './components/MathTex';
+import { MathTex, promoteDisplayFractions } from './components/MathTex';
 import { QuotaNoticeOverlay } from './components/QuotaNoticeOverlay';
 import { VariationTableViewport } from './components/VariationTableViewport';
 import { SvgThemeMode, TableDomainDisplayMode } from './engine/m13_svg_renderer';
@@ -61,6 +61,45 @@ const DEFAULT_RANGE_REAL: StudyRangeConfig = {
   aInclusive: true,
   bInclusive: true,
 };
+
+function splitFormulaPrefix(
+  rawTex: string,
+  defaultLabel: string
+): { label: string; expr: string; hasEquals: boolean } {
+  const trimmed = rawTex.trim();
+  const match = trimmed.match(/^(f(?:'{1,2}|′{1,2})?\s*\(\s*x\s*\))\s*=\s*([\s\S]+)$/);
+  if (match) {
+    return {
+      label: match[1].replace(/''/g, '″').replace(/'/g, '′').replace(/\s+/g, ''),
+      expr: match[2].trim(),
+      hasEquals: true,
+    };
+  }
+  return { label: defaultLabel, expr: trimmed, hasEquals: false };
+}
+
+function stripLeadingFnEq(raw: string): string {
+  return raw.trim().replace(/^f(?:'{1,2}|′{1,2})?\s*\(\s*x\s*\)\s*=\s*/, '');
+}
+
+function summaryExprSizeClass(tex: string, hasFrac: boolean): string {
+  const approxLen = tex
+    .replace(/\\(?:left|right|cdot|frac|dfrac|sqrt|pi|sin|cos|tan|cot|sec|csc|ln|log|arcsin|arccos|arctan)/g, ' ')
+    .replace(/[{}^_\\\s]+/g, '').length;
+  if (approxLen > 75) {
+    return hasFrac
+      ? 'text-[15px] sm:text-[16px] xl:text-[17px]'
+      : 'text-[15.5px] sm:text-[16.5px] xl:text-[17.5px]';
+  }
+  if (approxLen > 42) {
+    return hasFrac
+      ? 'text-[16.5px] sm:text-[17.5px] xl:text-[19px]'
+      : 'text-[17px] sm:text-[18.5px] xl:text-[20px]';
+  }
+  return hasFrac
+    ? 'text-[18px] sm:text-[20px] xl:text-[21px]'
+    : 'text-[19px] sm:text-[21px] xl:text-[23px]';
+}
 
 function getPresets(locale: ResolvedLocale): PresetItem[] {
   if (locale === 'en') {
@@ -1444,87 +1483,145 @@ export default function App() {
           </div>
 
           {/* Template summary-grid (Hàm số | Đạo hàm | Tập xác định | Tập giá trị) */}
-          <div
-            className={`grid grid-cols-1 divide-y divide-white/[0.08] ${
-              model.functionRangeDescription
-                ? 'sm:grid-cols-2 lg:grid-cols-4 sm:divide-y-0'
-                : 'md:grid-cols-3 md:divide-x md:divide-y-0'
-            }`}
-          >
-            <div className="min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4">
-              <div className="text-[12px] font-medium text-[#788292]">
-                {isEn ? 'Function' : 'Hàm số'}
-              </div>
-              <div className="mt-1.5 text-[15px] text-[#F2F4F7] overflow-x-auto overflow-y-hidden py-0.5 math-scroll">
-                {model.ast ? (
-                  <MathTex tex={model.latexFormula} />
-                ) : (
-                  <span className="font-mono text-[#DC7B84]">{model.originalInput}</span>
-                )}
-              </div>
-              <div className="mt-1 font-mono text-[11px] text-[#788292] truncate" title={model.rawFormula}>
-                {model.rawFormula}
-              </div>
-            </div>
+          {(() => {
+            const isPrint = svgTheme === 'light';
+            const fnParts = splitFormulaPrefix(model.latexFormula, 'f(x)');
+            const dfParts = splitFormulaPrefix(model.derivative.latex, 'f′(x)');
+            const fnFrac = Boolean(model.ast) && promoteDisplayFractions(fnParts.expr).hasDisplayFraction;
+            const dfFrac = Boolean(model.derivative.ast) && promoteDisplayFractions(dfParts.expr).hasDisplayFraction;
+            const cellDivider = isPrint ? 'border-zinc-200' : 'border-white/[0.08]';
+            const captionCls = isPrint ? 'text-zinc-500' : 'text-[#788292]';
+            const badgeCls = isPrint
+              ? 'border-zinc-300 bg-zinc-100 text-zinc-700'
+              : 'border-white/[0.12] bg-[#1C2027] text-[#9BA3B0]';
+            const eqCls = isPrint ? 'text-zinc-500' : 'text-[#788292]';
+            const exprInkCls = isPrint ? 'text-zinc-950' : 'text-[#F2F4F7]';
+            const subRawCls = isPrint ? 'text-zinc-500' : 'text-[#788292]';
 
-            <div
-              className={`min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4 ${
-                model.functionRangeDescription ? 'sm:border-l sm:border-white/[0.08]' : ''
-              }`}
-            >
-              <div className="text-[12px] font-medium text-[#788292]">
-                {isEn ? 'Derivative' : 'Đạo hàm'}
-              </div>
-              <div className="mt-1.5 text-[15px] text-[#F2F4F7] overflow-x-auto overflow-y-hidden py-0.5 math-scroll">
-                {model.derivative.ast ? (
-                  <MathTex tex={model.derivative.latex} />
-                ) : (
-                  <span>—</span>
-                )}
-              </div>
-              <div className="mt-1 font-mono text-[11px] text-[#788292] truncate" title={model.derivative.raw}>
-                {model.derivative.unicode}
-              </div>
-            </div>
-
-            <div
-              className={`min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4 ${
-                model.functionRangeDescription ? 'sm:border-t lg:border-t-0 lg:border-l sm:border-white/[0.08]' : ''
-              }`}
-            >
-              <div className="text-[12px] font-medium text-[#788292]">
-                {isEn ? 'Domain' : 'Tập xác định'}
-              </div>
-              <div className="mt-1.5 text-[15px] text-[#62C3CF] overflow-x-auto overflow-y-hidden py-0.5 math-scroll">
-                {model.naturalDomainDescription.latex !== '—' ? (
-                  <MathTex tex={model.naturalDomainDescription.latex} />
-                ) : (
-                  <span>—</span>
-                )}
-              </div>
+            return (
               <div
-                className="mt-1 font-mono text-[11.5px] text-[#9BA3B0] truncate"
-                title={model.effectiveDomainDescription?.raw ?? model.effectiveRangeLabel}
+                className={`vtf-summary-strip grid grid-cols-1 divide-y items-stretch ${
+                  isPrint ? 'bg-white divide-zinc-200' : 'divide-white/[0.08]'
+                } ${
+                  model.functionRangeDescription
+                    ? 'sm:grid-cols-2 lg:grid-cols-[minmax(0,1.18fr)_minmax(0,1.32fr)_minmax(0,0.85fr)_minmax(0,0.85fr)] sm:divide-y-0'
+                    : 'md:grid-cols-[minmax(0,1.15fr)_minmax(0,1.3fr)_minmax(0,0.85fr)] md:divide-x md:divide-y-0'
+                }`}
               >
-                {isEn ? 'Effective:' : 'Miền xét:'}{' '}
-                {model.effectiveDomainDescription?.unicode ?? model.effectiveRangeLabel}
-              </div>
-            </div>
+                <div className="vtf-summary-cell flex flex-col min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4">
+                  <div className={`text-[12px] font-medium ${captionCls}`}>
+                    {isEn ? 'Function' : 'Hàm số'}
+                  </div>
+                  <div className="mt-1.5 flex-1 flex items-center gap-2 min-h-[3.2rem] sm:min-h-[3.5rem] min-w-0">
+                    {model.ast && (
+                      <span
+                        className={`vtf-fn-badge inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[3px] font-serif italic text-[11.5px] leading-none tracking-tight select-none ${badgeCls}`}
+                      >
+                        <span>{fnParts.label}</span>
+                        {fnParts.hasEquals && (
+                          <span className={`not-italic font-mono text-[10.5px] ${eqCls}`}>=</span>
+                        )}
+                      </span>
+                    )}
+                    <div
+                      className={`min-w-0 flex-1 overflow-x-auto py-1.5 math-scroll vtf-math-expr ${
+                        fnFrac ? 'vtf-math-expr--frac' : ''
+                      } ${summaryExprSizeClass(fnParts.expr, fnFrac)} ${exprInkCls}`}
+                    >
+                      {model.ast ? (
+                        <MathTex tex={fnParts.expr} displayFractions />
+                      ) : (
+                        <span className="font-mono text-[15px] text-[#DC7B84]">{model.originalInput}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className={`mt-1 font-mono text-[11px] truncate ${subRawCls}`} title={model.rawFormula}>
+                    {stripLeadingFnEq(model.rawFormula)}
+                  </div>
+                </div>
 
-            {model.functionRangeDescription && (
-              <div className="min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4 sm:border-t sm:border-l lg:border-t-0 sm:border-white/[0.08]">
-                <div className="text-[12px] font-medium text-[#788292]">
-                  {isEn ? 'Range' : 'Tập giá trị'}
+                <div
+                  className={`vtf-summary-cell flex flex-col min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4 ${
+                    model.functionRangeDescription ? `sm:border-l ${cellDivider}` : ''
+                  }`}
+                >
+                  <div className={`text-[12px] font-medium ${captionCls}`}>
+                    {isEn ? 'Derivative' : 'Đạo hàm'}
+                  </div>
+                  <div className="mt-1.5 flex-1 flex items-center gap-2 min-h-[3.2rem] sm:min-h-[3.5rem] min-w-0">
+                    {model.derivative.ast && (
+                      <span
+                        className={`vtf-fn-badge inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-[3px] font-serif italic text-[11.5px] leading-none tracking-tight select-none ${badgeCls}`}
+                      >
+                        <span>{dfParts.label}</span>
+                        {dfParts.hasEquals && (
+                          <span className={`not-italic font-mono text-[10.5px] ${eqCls}`}>=</span>
+                        )}
+                      </span>
+                    )}
+                    <div
+                      className={`min-w-0 flex-1 overflow-x-auto py-1.5 math-scroll vtf-math-expr ${
+                        dfFrac ? 'vtf-math-expr--frac' : ''
+                      } ${summaryExprSizeClass(dfParts.expr, dfFrac)} ${exprInkCls}`}
+                    >
+                      {model.derivative.ast ? (
+                        <MathTex tex={dfParts.expr} displayFractions />
+                      ) : (
+                        <span className="text-[16px]">—</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className={`mt-1 font-mono text-[11px] truncate ${subRawCls}`} title={model.derivative.raw}>
+                    {stripLeadingFnEq(model.derivative.unicode)}
+                  </div>
                 </div>
-                <div className="mt-1.5 font-mono text-[14px] text-[#F2F4F7] overflow-x-auto overflow-y-hidden py-0.5 math-scroll tabular-nums">
-                  {model.functionRangeDescription.unicode}
+
+                <div
+                  className={`vtf-summary-cell flex flex-col min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4 ${
+                    model.functionRangeDescription ? `sm:border-t lg:border-t-0 lg:border-l ${cellDivider}` : ''
+                  }`}
+                >
+                  <div className={`text-[12px] font-medium ${captionCls}`}>
+                    {isEn ? 'Domain' : 'Tập xác định'}
+                  </div>
+                  <div
+                    className={`mt-1.5 flex-1 flex items-center min-h-[3.2rem] sm:min-h-[3.5rem] text-[15px] overflow-x-auto py-1 math-scroll ${
+                      isPrint ? 'text-[#0E7490]' : 'text-[#62C3CF]'
+                    }`}
+                  >
+                    {model.naturalDomainDescription.latex !== '—' ? (
+                      <MathTex tex={model.naturalDomainDescription.latex} />
+                    ) : (
+                      <span>—</span>
+                    )}
+                  </div>
+                  <div
+                    className={`mt-1 font-mono text-[11.5px] truncate ${isPrint ? 'text-zinc-600' : 'text-[#9BA3B0]'}`}
+                    title={model.effectiveDomainDescription?.raw ?? model.effectiveRangeLabel}
+                  >
+                    {isEn ? 'Effective:' : 'Miền xét:'}{' '}
+                    {model.effectiveDomainDescription?.unicode ?? model.effectiveRangeLabel}
+                  </div>
                 </div>
-                <div className="mt-1 text-[11.5px] text-[#788292]">
-                  {isEn ? 'Image range f(D_study)' : 'Trên miền xét'}
-                </div>
+
+                {model.functionRangeDescription && (
+                  <div className={`vtf-summary-cell flex flex-col min-w-0 px-4 sm:px-[18px] py-3.5 sm:py-4 sm:border-t sm:border-l lg:border-t-0 ${cellDivider}`}>
+                    <div className={`text-[12px] font-medium ${captionCls}`}>
+                      {isEn ? 'Range' : 'Tập giá trị'}
+                    </div>
+                    <div
+                      className={`mt-1.5 flex-1 flex items-center min-h-[3.2rem] sm:min-h-[3.5rem] font-mono text-[14px] overflow-x-auto py-1 math-scroll tabular-nums ${exprInkCls}`}
+                    >
+                      {model.functionRangeDescription.unicode}
+                    </div>
+                    <div className={`mt-1 text-[11.5px] ${subRawCls}`}>
+                      {isEn ? 'Image range f(D_study)' : 'Trên miền xét'}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()}
 
           {(model.periodicity.isPeriodic || model.derivative.nonDiffConditions.length > 0) && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 sm:px-[18px] py-2 text-[11.5px] leading-relaxed text-[#9BA3B0] bg-[#0E1013]/60">

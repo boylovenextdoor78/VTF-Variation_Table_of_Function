@@ -14,6 +14,7 @@ export interface StudioPlotDrawable {
   implicit?: ImplicitRenderResult;
   evalY?: (x: number) => number;
   periodicMeta?: PeriodicTrigMeta;
+  asymptoteXs?: number[];
 }
 
 export interface PlotLayersParams {
@@ -143,7 +144,9 @@ function drawPeriodicCurve3Layer(
   width: number,
   height: number,
   drawCycleLabels: boolean,
-  isEn = false
+  isEn = false,
+  curveColor = '#8e44c9',
+  curveDash?: number[]
 ) {
   const X = (x: number) => ((x - vp.xMin) / (vp.xMax - vp.xMin)) * width;
   const Y = (y: number) => height - ((y - vp.yMin) / (vp.yMax - vp.yMin)) * height;
@@ -205,8 +208,8 @@ function drawPeriodicCurve3Layer(
     ctx.restore();
   }
 
-  // Layer 1: Solid purple #8e44c9, width 4.5 across entire visible x-axis
-  drawSegmentCurve(vp.xMin, vp.xMax, '#8e44c9', 4.5);
+  // Layer 1: Main solid curve (purple #8e44c9 in Mode 1, item.color in Studio), width 4.5
+  drawSegmentCurve(vp.xMin, vp.xMax, curveColor, 4.5, curveDash);
 
   // Layer 2: Per-cycle dashed blue [6, 5], width 1.25; k>0 right of Oy, k<0 left of Oy, no k=0
   const maxCycles = 80;
@@ -647,20 +650,39 @@ export function renderPlotLayers(params: PlotLayersParams): void {
           width,
           height,
           !drewPeriodicLabels,
-          isEn
+          isEn,
+          item.color,
+          item.lineStyle === 'dashed' ? [8, 6] : undefined
         );
         drewPeriodicLabels = true;
-      } else if (item.polylines.length > 0) {
-        strokePolylines(
-          ctx,
-          item.polylines,
-          viewport,
-          width,
-          height,
-          item.color,
-          2.4,
-          item.lineStyle === 'dashed'
-        );
+      } else {
+        if (item.asymptoteXs && item.asymptoteXs.length > 0) {
+          ctx.save();
+          ctx.strokeStyle = '#f57c00';
+          ctx.lineWidth = 3.75;
+          ctx.setLineDash([10, 6]);
+          for (const ax of item.asymptoteXs) {
+            const sx = worldToScreen(ax, 0, viewport, width, height).x;
+            if (sx < -6 || sx > width + 6) continue;
+            ctx.beginPath();
+            ctx.moveTo(sx, 0);
+            ctx.lineTo(sx, height);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        if (item.polylines.length > 0) {
+          strokePolylines(
+            ctx,
+            item.polylines,
+            viewport,
+            width,
+            height,
+            item.color,
+            2.4,
+            item.lineStyle === 'dashed'
+          );
+        }
       }
     }
 

@@ -224,7 +224,9 @@ export function buildGraphSvgString(args: ExportGraphArgs): string {
     evalY: (x: number) => number,
     T: number,
     asymptoteRules: readonly { x0: number; step: number }[],
-    showAsym: boolean
+    showAsym: boolean,
+    curveColor = '#8e44c9',
+    curveDash = ''
   ) => {
     if (showAsym) {
       for (const rule of asymptoteRules) {
@@ -237,7 +239,7 @@ export function buildGraphSvgString(args: ExportGraphArgs): string {
     }
     const dMain = samplePeriodicSvgPath(evalY, viewport.xMin, viewport.xMax, asymptoteRules.length > 0, viewport, width, height);
     if (dMain) {
-      els.push(`<path d="${dMain}" fill="none" stroke="#8e44c9" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>`);
+      els.push(`<path d="${dMain}" fill="none" stroke="${curveColor}" stroke-width="4.5"${curveDash} stroke-linejoin="round" stroke-linecap="round"/>`);
     }
     const iStart = Math.floor(viewport.xMin / T);
     for (let i = iStart; i * T < viewport.xMax; i++) {
@@ -306,8 +308,15 @@ export function buildGraphSvgString(args: ExportGraphArgs): string {
         els.push(`<path d="${dParts.join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2"/>`);
       }
       if (item.periodicMeta?.isTruePeriodicTrig && item.periodicMeta.periodNumeric && item.evalY) {
-        emitPeriodicSvg(item.evalY, item.periodicMeta.periodNumeric, item.periodicMeta.asymptotes, true);
+        const pDash = item.lineStyle === 'dashed' ? ' stroke-dasharray="8,6"' : '';
+        emitPeriodicSvg(item.evalY, item.periodicMeta.periodNumeric, item.periodicMeta.asymptotes, true, item.color, pDash);
       } else {
+        if (item.asymptoteXs && item.asymptoteXs.length > 0) {
+          for (const ax of item.asymptoteXs) {
+            const sx = worldToScreen(ax, 0, viewport, width, height).x.toFixed(1);
+            els.push(`<line x1="${sx}" y1="0" x2="${sx}" y2="${height}" stroke="#f57c00" stroke-width="3.75" stroke-dasharray="10,6"/>`);
+          }
+        }
         const d = polylinesToPathD(item.polylines, viewport, width, height);
         if (d) {
           const dash = item.lineStyle === 'dashed' ? ' stroke-dasharray="6,5"' : '';

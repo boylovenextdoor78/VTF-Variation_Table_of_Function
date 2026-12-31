@@ -350,6 +350,69 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
             cache.set(sKey, polylines);
           }
         }
+        let asymptoteXs: number[] | undefined;
+        if (p.kind === 'explicit_y' && evalY && !periodicMeta?.isTruePeriodicTrig && !isInteracting) {
+          const xSpan = Math.max(1e-9, viewport.xMax - viewport.xMin);
+          const ySpan = Math.max(1e-9, viewport.yMax - viewport.yMin);
+          const nScan = Math.min(600, Math.max(180, Math.round(canvasSize.width * 0.6)));
+          const dx = xSpan / nScan;
+          const jumpThresh = ySpan * 4;
+          const blowupThresh = ySpan * 8;
+          const found: number[] = [];
+          const pushAsym = (xVal: number) => {
+            if (!Number.isFinite(xVal)) return;
+            const snapped = Math.abs(xVal - Math.round(xVal)) < dx * 0.25 && !Number.isFinite(evalY!(Math.round(xVal)))
+              ? Math.round(xVal)
+              : xVal;
+            if (found.some((fx) => Math.abs(fx - snapped) < dx * 2)) return;
+            if (found.length < 24) found.push(snapped);
+          };
+          let px = viewport.xMin;
+          let py = evalY(px);
+          for (let i = 1; i <= nScan; i++) {
+            const cx = viewport.xMin + i * dx;
+            const cy = evalY(cx);
+            const finP = Number.isFinite(py);
+            const finC = Number.isFinite(cy);
+            if (finP && finC && py * cy < 0 && Math.abs(cy - py) > jumpThresh) {
+              // Bisect pole where |f| keeps growing
+              let a = px;
+              let b = cx;
+              let ya = py;
+              for (let it = 0; it < 30; it++) {
+                const m = 0.5 * (a + b);
+                const ym = evalY(m);
+                if (!Number.isFinite(ym)) { a = m; b = m; break; }
+                if (ym * ya > 0) { a = m; ya = ym; } else { b = m; }
+              }
+              const xm = 0.5 * (a + b);
+              const eps = Math.max(1e-7, xSpan * 1e-6);
+              const yl = Math.abs(evalY(xm - eps));
+              const yr = Math.abs(evalY(xm + eps));
+              if (!Number.isFinite(evalY(xm)) || (yl > blowupThresh && yr > blowupThresh)) {
+                pushAsym(xm);
+              }
+            } else if (finP !== finC) {
+              // One-sided blowup (e.g. ln(x) at x=0, 1/x^2 hit exact grid pole)
+              const xValid = finP ? px : cx;
+              const xBad = finP ? cx : px;
+              let a = xValid;
+              let b = xBad;
+              let lastY = finP ? py : cy;
+              for (let it = 0; it < 28; it++) {
+                const m = 0.5 * (a + b);
+                const ym = evalY(m);
+                if (Number.isFinite(ym)) { a = m; lastY = ym; } else { b = m; }
+              }
+              if (Math.abs(lastY) > blowupThresh * 0.5) {
+                pushAsym(0.5 * (a + b));
+              }
+            }
+            px = cx;
+            py = cy;
+          }
+          if (found.length > 0) asymptoteXs = found;
+        }
         return {
           id: c.id,
           color: c.color,
@@ -358,6 +421,7 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
           implicit: p.kind === 'implicit' || p.kind === 'inequality' ? implicitMap[c.id] : undefined,
           evalY,
           periodicMeta,
+          asymptoteXs,
         };
       });
   }, [mode, studioCurves, studioEffectiveParsedMap, viewport, canvasSize.width, canvasSize.height, implicitMap, isInteracting]);
@@ -1026,19 +1090,38 @@ export function GraphingTab({ model, svgTheme, locale }: GraphingTabProps) {
             />
           )}
 
-          {isPeriodicActive && (
-            <div
-              style={{ fontFamily: '"Times New Roman", Times, serif' }}
-              className="pointer-events-none absolute left-2 top-2 rounded-[6px] border border-zinc-200 bg-white/92 px-2.5 py-0.5 text-[12px] text-zinc-900"
-            >
-              <span className="font-semibold text-[#8e44c9]">{isEn ? 'Purple' : 'Tím'}</span>
-              {isEn ? ': y = f(x) · ' : ': đồ thị y = f(x) · '}
-              <span className="font-semibold text-[#2176c7]">{isEn ? 'Dashed blue' : 'Xanh đứt'}</span>
-              {isEn ? ': each period · ' : ': từng chu kỳ · '}
-              <span className="font-semibold text-[#f57c00]">{isEn ? 'Dashed orange' : 'Cam đứt'}</span>
-              {isEn ? ': asymptotes' : ': tiệm cận'}
-            </div>
-          )}
+          {isPeriodicActive && (() => {
+            const firstPeriodicColor =
+              mode === 'studio'
+                ? studioDrawables.find((d) => d.periodicMeta?.isTruePeriodicTrig)?.color
+                : undefined;
+            return (
+              <div
+                style={{ fontFamily: '"Times New Roman", Times, serif' }}
+                className="pointer-events-none absolute left-2 top-2 rounded-[6px] border border-zinc-200 bg-white/92 px-2.5 py-0.5 text-[12px] text-zinc-900"
+              >
+                {firstPeriodicColor ? (
+                  <>
+                    <span
+                      className="mr-1 inline-block h-2 w-2 rounded-full align-middle"
+                      style={{ backgroundColor: firstPeriodicColor }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-semibold" style={{ color: firstPeriodicColor }}>
+                      {isEn ? 'Curve' : 'Màu đường'}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-[#8e44c9]">{isEn ? 'Purple' : 'Tím'}</span>
+                )}
+                {isEn ? ': y = f(x) · ' : ': đồ thị y = f(x) · '}
+                <span className="font-semibold text-[#2176c7]">{isEn ? 'Dashed blue' : 'Xanh đứt'}</span>
+                {isEn ? ': each period · ' : ': từng chu kỳ · '}
+                <span className="font-semibold text-[#f57c00]">{isEn ? 'Dashed orange' : 'Cam đứt'}</span>
+                {isEn ? ': asymptotes' : ': tiệm cận'}
+              </div>
+            );
+          })()}
         </div>
       </div>
 

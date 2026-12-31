@@ -2727,32 +2727,39 @@ export function isolateRootsOnBoundedInterval(
     const currX = i === N ? new Cls(hi) : new Cls(lo + i * step);
     const currY = fnDec(currX);
 
-    // Check interval arithmetic pruning on [prevX, currX]
-    const iv = evalAstInterval(targetAst, prevX, currX, Cls);
-    const intervalExcludesZero = iv.defined && !iv.possiblyUndefined && (iv.lo.gt(0) || iv.hi.lt(0));
-
     let currentIsFlatZero = false;
-    if (!intervalExcludesZero && prevY && currY) {
-      if (prevY.isZero() && currY.isZero()) {
-        const midY = fnDec(prevX.add(currX).div(2));
-        if (midY && midY.isZero()) {
-          currentIsFlatZero = true;
-        }
-      }
-
-      if (currentIsFlatZero) {
-        // Constant zero segment (e.g. f'(x) == 0 on (1, 2) for |x-1|+|x-2|): do NOT emit grid points!
-      } else if (prevY.isZero() && !wasFlatZero) {
-        brackets.push({ a: prevX, b: prevX, type: 'sign', certified: true });
-      } else if ((prevY.gt(0) && currY.lt(0)) || (prevY.lt(0) && currY.gt(0))) {
-        brackets.push({ a: prevX, b: currX, type: 'sign', certified: true });
-      } else if (prev2X && prev2Y) {
-        // Check potential tangent root (even multiplicity!) where |y| has a tiny local minimum near 0
+    if (prevY && currY) {
+      const bothZero = prevY.isZero() && currY.isZero();
+      const prevZero = !bothZero && prevY.isZero() && !wasFlatZero;
+      const signChange = (prevY.gt(0) && currY.lt(0)) || (prevY.lt(0) && currY.gt(0));
+      let tangentCand = false;
+      if (!bothZero && !prevZero && !signChange && prev2X && prev2Y) {
         const abs2 = prev2Y.abs();
         const abs1 = prevY.abs();
         const abs0 = currY.abs();
-        if (abs1.lt(abs2) && abs1.lt(abs0) && abs1.lt(1e-2)) {
-          brackets.push({ a: prev2X, b: currX, type: 'extremum_touch', certified: false });
+        tangentCand = abs1.lt(abs2) && abs1.lt(abs0) && abs1.lt(1e-2);
+      }
+
+      if (bothZero || prevZero || signChange || tangentCand) {
+        const iv = evalAstInterval(targetAst, prevX, currX, Cls);
+        const intervalExcludesZero = iv.defined && !iv.possiblyUndefined && (iv.lo.gt(0) || iv.hi.lt(0));
+        if (!intervalExcludesZero) {
+          if (bothZero) {
+            const midY = fnDec(prevX.add(currX).div(2));
+            if (midY && midY.isZero()) {
+              currentIsFlatZero = true;
+            }
+          }
+
+          if (currentIsFlatZero) {
+            // Constant zero segment (e.g. f'(x) == 0 on (1, 2) for |x-1|+|x-2|): do NOT emit grid points!
+          } else if (prevZero) {
+            brackets.push({ a: prevX, b: prevX, type: 'sign', certified: true });
+          } else if (signChange) {
+            brackets.push({ a: prevX, b: currX, type: 'sign', certified: true });
+          } else if (tangentCand && prev2X) {
+            brackets.push({ a: prev2X, b: currX, type: 'extremum_touch', certified: false });
+          }
         }
       }
     }
