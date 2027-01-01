@@ -38,6 +38,7 @@ import {
   quadFieldToDecimal,
   quadFieldToExactFormat,
 } from './exact_algebra';
+import { classifyDisplayComplexity } from './display_complexity_filter';
 import {
   certifyRationalSignOnInterval,
   isolateRootsOnBoundedInterval,
@@ -86,12 +87,13 @@ function snapConvergedNearInteger(
   val: Decimal,
   prevVal: Decimal | null,
   Cls: typeof Decimal,
-  tolExp = -14
+  tolExp = -12
 ): { value: Decimal; exact?: ExactNumberFormat } {
   if (!val.isFinite()) return { value: val };
   const k = val.round();
+  if (k.abs().gte(1e15)) return { value: val };
   const dist = val.sub(k).abs();
-  const effectiveExp = Math.min(tolExp, -14);
+  const effectiveExp = Math.min(tolExp, -12);
   const tol = Cls.pow(10, effectiveExp);
   const ultraZeroTol = Cls.pow(10, -24);
   const prevDist = prevVal ? prevVal.sub(k).abs() : null;
@@ -110,6 +112,50 @@ function snapConvergedNearInteger(
     };
   }
   return { value: val };
+}
+
+/**
+ * Step 1 Integer Snapping: snaps floating-point/Decimal values strictly within tol (default 1e-12)
+ * of an integer n ∈ ℤ back to the exact integer n so noise like 2.999999999999999046... becomes 3.
+ */
+function snapNearIntegerValue(
+  val: Decimal,
+  Cls: typeof Decimal,
+  tolExp = -12
+): { value: Decimal; exact: ExactNumberFormat } | null {
+  if (!val.isFinite()) return null;
+  const k = val.round();
+  if (k.abs().gte(1e15)) return null;
+  const tol = Cls.pow(10, tolExp);
+  if (val.sub(k).abs().lt(tol)) {
+    const kStr = k.toFixed(0);
+    return {
+      value: k,
+      exact: {
+        raw: kStr,
+        unicode: kStr.replace(/-/g, '−'),
+        latex: kStr,
+        isExact: true,
+      },
+    };
+  }
+  return null;
+}
+
+/**
+ * Evaluates simple exact pi multiples (e.g. "2*pi", "-pi/2", "3*pi/2", "pi") at full working precision
+ * instead of truncated IEEE-754 float64.
+ */
+function evalExactPiMultipleDecimal(exact: ExactNumberFormat | undefined, Cls: typeof Decimal): Decimal | null {
+  if (!exact || !exact.isExact) return null;
+  const s = exact.raw.replace(/\s+/g, '');
+  const m = /^([+-]?)(\d*)\*?pi(?:\/(\d+))?$/i.exec(s);
+  if (!m) return null;
+  const sign = m[1] === '-' ? -1n : 1n;
+  const num = m[2] ? BigInt(m[2]) : 1n;
+  const den = m[3] ? BigInt(m[3]) : 1n;
+  if (den === 0n) return null;
+  return getPiDecimal(Cls).mul((sign * num).toString()).div(den.toString());
 }
 
 function evalRationalPolyAtFrac(num: QFrac[], den: QFrac[], x: QFrac): QFrac | null {
@@ -230,7 +276,7 @@ function computeLimitAtInfinity(
 
     // Check convergence to finite asymptote
     if ((d1.abs().lt(1e-8) && d2.abs().lt(1e-6)) || rapidShrinkConverge) {
-      const snapped = snapConvergedNearInteger(last, prev, Cls, -14);
+      const snapped = snapConvergedNearInteger(last, prev, Cls, -12);
       const str = snapped.exact
         ? snapped.exact.raw
         : formatDecimalToPrecision(snapped.value, Math.min(displayPrecision, 12) as PrecisionLevel);
@@ -307,7 +353,7 @@ function computeLimitAtInfinityRobust(
     const prev = vals[vals.length - 2];
     const prev2 = vals[vals.length - 3];
     if (last.sub(prev).abs().lt(1e-10)) {
-      const snapped = snapConvergedNearInteger(last, prev, Cls, -14);
+      const snapped = snapConvergedNearInteger(last, prev, Cls, -12);
       const str = snapped.exact
         ? snapped.exact.raw
         : formatDecimalToPrecision(snapped.value, Math.min(displayPrecision, 12) as PrecisionLevel);
@@ -422,7 +468,7 @@ function certifyExactPointValue(
     }
   }
 
-  // 3. Zero or exact integer
+  // 3. Zero, exact integer, or Step-1 integer snapping (|v - n| < 1e-12)
   if (!exactY) {
     if (evalVal.isZero()) {
       exactY = { raw: '0', unicode: '0', latex: '0', isExact: true };
@@ -431,6 +477,13 @@ function certifyExactPointValue(
       const kStr = evalVal.toFixed(0);
       exactY = { raw: kStr, unicode: kStr.replace(/-/g, '−'), latex: kStr, isExact: true };
       exactYDec = evalVal;
+    } else {
+      const snappedInt = snapNearIntegerValue(evalVal, Cls, -12);
+      if (snappedInt) {
+        exactY = snappedInt.exact;
+        exactYDec = snappedInt.value;
+        evalVal = snappedInt.value;
+      }
     }
   }
 
@@ -602,7 +655,7 @@ function computeOneSidedLimit(
         }
       }
 
-      const snapped = snapConvergedNearInteger(last, prev, Cls, -14);
+      const snapped = snapConvergedNearInteger(last, prev, Cls, -12);
       const s = snapped.exact
         ? snapped.exact.raw
         : formatDecimalToPrecision(snapped.value, displayPrecision);
@@ -1648,18 +1701,18 @@ export function analyzeFunctionVTFs(
     if (shiftTan && periodicity.periodExact?.raw === 'pi') {
       rangeLoExact = { raw: '-pi/2', unicode: '−π/2', latex: '-\\pi/2', isExact: true };
       rangeHiExact = { raw: 'pi/2', unicode: 'π/2', latex: '\\pi/2', isExact: true };
-      rangeLoDec = new Cls(effRangeLo);
-      rangeHiDec = new Cls(effRangeHi);
+      rangeLoDec = evalExactPiMultipleDecimal(rangeLoExact, Cls) ?? new Cls(effRangeLo);
+      rangeHiDec = evalExactPiMultipleDecimal(rangeHiExact, Cls) ?? new Cls(effRangeHi);
     } else if (shiftTan && periodicity.periodExact?.raw === '2*pi') {
       rangeLoExact = { raw: '-pi', unicode: '−π', latex: '-\\pi', isExact: true };
       rangeHiExact = { raw: 'pi', unicode: 'π', latex: '\\pi', isExact: true };
-      rangeLoDec = new Cls(effRangeLo);
-      rangeHiDec = new Cls(effRangeHi);
+      rangeLoDec = evalExactPiMultipleDecimal(rangeLoExact, Cls) ?? new Cls(effRangeLo);
+      rangeHiDec = evalExactPiMultipleDecimal(rangeHiExact, Cls) ?? new Cls(effRangeHi);
     } else {
       rangeLoExact = shiftTan ? { raw: `-${halfT.toFixed(4)}`, unicode: `-${halfT.toFixed(4)}`, latex: `-${halfT.toFixed(4)}`, isExact: false } : { raw: '0', unicode: '0', latex: '0', isExact: true };
       rangeHiExact = shiftTan ? { raw: `${halfT.toFixed(4)}`, unicode: `${halfT.toFixed(4)}`, latex: `${halfT.toFixed(4)}`, isExact: false } : periodicity.periodExact ?? { raw: `${periodicity.periodNumeric}`, unicode: `${periodicity.periodNumeric}`, latex: `${periodicity.periodNumeric}`, isExact: false };
-      rangeLoDec = new Cls(effRangeLo);
-      rangeHiDec = new Cls(effRangeHi);
+      rangeLoDec = evalExactPiMultipleDecimal(rangeLoExact, Cls) ?? new Cls(effRangeLo);
+      rangeHiDec = evalExactPiMultipleDecimal(rangeHiExact, Cls) ?? new Cls(effRangeHi);
     }
     const perTxt = periodicity.periodExact?.unicode ?? periodicity.periodNumeric.toFixed(4);
     effectiveRangeLabel = shiftTan
@@ -2123,7 +2176,17 @@ export function analyzeFunctionVTFs(
       continue;
     }
 
-    const xDec = new Cls(pt.xDecFull ?? pt.xDecimal);
+    // Use full-precision pi multiple when available (avoids float64 error on f(2π), f(π/2), ...)
+    const xDecRaw = evalExactPiMultipleDecimal(pt.xExact, Cls) ?? new Cls(pt.xDecFull ?? pt.xDecimal);
+    // Step 1 integer snapping for x coordinates strictly within 1e-12 of an integer
+    const xSnap = !pt.xExact ? snapNearIntegerValue(xDecRaw, Cls, -12) : null;
+    if (xSnap) {
+      pt.xExact = xSnap.exact;
+      pt.xDecimal = xSnap.exact.raw;
+      pt.xDecFull = xSnap.exact.raw;
+      pt.xNumeric = xSnap.value.toNumber();
+    }
+    const xDec = xSnap ? xSnap.value : xDecRaw;
     // Re-verify f(x) existence if inDomain
     if (pt.inDomain) {
       let fEval = evalAstDecimal(ast, xDec, Cls);
@@ -2297,23 +2360,60 @@ export function analyzeFunctionVTFs(
       }
     }
 
-    // Assign compact Symbolic Aliases (x₁, y₁) whenever raw label is long decimal (like PDF Figure 1!)
+    // Step 3: Assign compact Symbolic Aliases (x₁, y₁) whenever value is NOT snapped to integer
+    // AND NOT in the Step 2 exact LaTeX whitelist (e.g. Cardano/Ferrari, nested radicals, >40 chars, long decimal)
+    const xDecision = classifyDisplayComplexity(pt.xExact, Boolean(pt.isCardanoNumerical));
     const compactXText = pt.xExact ? pt.xExact.unicode : pt.xDecimal;
-    if (!pt.xExact && compactXText.length > 9) {
+    if (xDecision === 'approximate' && (Boolean(pt.xExact) || compactXText.length > 9)) {
       pt.alias = `x${subscriptNum(xAliasCounter++)}`;
     }
     if (pt.fValue) {
+      const yDecision = classifyDisplayComplexity(pt.fValue.exact, Boolean(pt.isCardanoNumerical));
       const compactYText = pt.fValue.exact ? pt.fValue.exact.unicode : pt.fValue.decimalStr;
-      if (!pt.fValue.exact && compactYText.length > 9) {
+      if (yDecision === 'approximate' && (Boolean(pt.fValue.exact) || compactYText.length > 9)) {
         pt.yAlias = `y${subscriptNum(yAliasCounter++)}`;
       }
     }
     if (!pt.inDomain) {
-      if (pt.leftLimit && pt.leftLimit.kind === 'finite' && pt.leftLimit.displayUnicode.length > 9) {
-        pt.yLeftAlias = `y${subscriptNum(yAliasCounter++)}`;
+      if (pt.leftLimit && pt.leftLimit.kind === 'finite') {
+        const lDecision = classifyDisplayComplexity(pt.leftLimit.exact, false);
+        if (lDecision === 'approximate' && (Boolean(pt.leftLimit.exact) || pt.leftLimit.displayUnicode.length > 9)) {
+          pt.yLeftAlias = `y${subscriptNum(yAliasCounter++)}`;
+        }
       }
-      if (pt.rightLimit && pt.rightLimit.kind === 'finite' && pt.rightLimit.displayUnicode.length > 9) {
-        pt.yRightAlias = `y${subscriptNum(yAliasCounter++)}`;
+      if (pt.rightLimit && pt.rightLimit.kind === 'finite') {
+        const rDecision = classifyDisplayComplexity(pt.rightLimit.exact, false);
+        if (rDecision === 'approximate' && (Boolean(pt.rightLimit.exact) || pt.rightLimit.displayUnicode.length > 9)) {
+          pt.yRightAlias = `y${subscriptNum(yAliasCounter++)}`;
+        }
+      }
+    }
+  }
+
+  // Periodic endpoint reconciliation: ensure f(x_start + kT) matches f(x_start) cleanly using snapped/exact values
+  if (periodicity.isPeriodic && periodicity.periodNumeric && periodicity.periodNumeric > 0 && points.length >= 2) {
+    const T = periodicity.periodNumeric;
+    for (let i = 0; i < points.length; i++) {
+      const pA = points[i];
+      if (pA.isInfinity || !pA.inDomain || !pA.fValue) continue;
+      for (let j = i + 1; j < points.length; j++) {
+        const pB = points[j];
+        if (pB.isInfinity || !pB.inDomain || !pB.fValue) continue;
+        const diffX = pB.xNumeric - pA.xNumeric;
+        if (diffX <= 0) continue;
+        const kPeriod = Math.round(diffX / T);
+        if (kPeriod >= 1 && Math.abs(diffX - kPeriod * T) < 1e-9) {
+          const vDiff = Math.abs(pB.fValue.numeric - pA.fValue.numeric);
+          if (vDiff < 1e-9) {
+            if (pA.fValue.exact && !pB.fValue.exact) {
+              pB.fValue = { ...pA.fValue };
+              pB.yAlias = undefined;
+            } else if (!pA.fValue.exact && pB.fValue.exact) {
+              pA.fValue = { ...pB.fValue };
+              pA.yAlias = undefined;
+            }
+          }
+        }
       }
     }
   }
