@@ -434,11 +434,26 @@ function certifyExactPointValue(
     }
   }
 
-  // 4. Certified exact rational, quadratic radical, two-radical, or pi+algebraic formula
+  const hasExpOrLog = (n: ASTNode): boolean => {
+    if (n.type === 'constant') return n.name === 'e';
+    if (n.type === 'unary') {
+      if (n.fn === 'exp' || n.fn === 'ln' || n.fn === 'log10' || n.fn === 'log2') return true;
+      return hasExpOrLog(n.arg);
+    }
+    if (n.type === 'nthroot') return hasExpOrLog(n.arg);
+    if (n.type === 'binary') {
+      if (n.op === '^' && n.right.type !== 'number') return true;
+      return hasExpOrLog(n.left) || hasExpOrLog(n.right);
+    }
+    return false;
+  };
+
+  // 4. Certified exact rational, quadratic radical, two-radical, e/ln constant, or pi+algebraic formula
   if (!exactY && !hasHigherRad(ast)) {
     const certY = certifyExactRealValue(evalVal, Cls, precision, {
       allowPi: hasTrigOrPi(ast) || Boolean(xExact && /pi|arc/i.test(xExact.raw)),
       allowTwoRadicals: true,
+      allowE: hasExpOrLog(ast) || Boolean(xExact && /\be\b|ln|exp/i.test(xExact.raw)),
     });
     if (certY) {
       exactY = certY.exact;

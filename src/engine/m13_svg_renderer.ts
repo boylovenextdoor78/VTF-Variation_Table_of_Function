@@ -1,5 +1,15 @@
 import Decimal from 'decimal.js';
-import { MathematicalDataModel, SignInterval, SpecialPoint, VTFsLocale } from './types';
+import { classifyDisplayComplexity } from './display_complexity_filter';
+import {
+  buildAliasMathBox,
+  buildLatexMathBox,
+  buildPlainTextMathBox,
+  escapeXml,
+  LayoutBox,
+  MATH_SERIF_FONT,
+  renderAnchoredMathBox,
+} from './svg_math_typesetter';
+import { ExactNumberFormat, MathematicalDataModel, SignInterval, SpecialPoint, VTFsLocale } from './types';
 
 export type SvgThemeMode = 'dark' | 'light';
 export type TableDomainDisplayMode = 'split' | 'hatched';
@@ -40,25 +50,21 @@ interface SubTableData {
   intervals: SignInterval[];
 }
 
-const FONT_SIZE_X = 14;
-const FONT_SIZE_FX = 14;
-const FONT_SIZE_LIMIT = 13.5;
-const FONT_SIZE_SHIFT = 11;
-const MAX_VALUE_TEXT_PX = 138;
-const MAX_SIDE_LIMIT_TEXT_PX = 104;
+const FONT_SIZE_X = 16;
+const FONT_SIZE_FX = 16;
+const FONT_SIZE_LIMIT = 15.5;
+const FONT_SIZE_SHIFT = 11.5;
+const MAX_APPROX_TEXT_PX = 128;
+const MAX_SIDE_LIMIT_TEXT_PX = 108;
 const CELL_SIDE_PAD_PX = 14;
-const BOX_PAD_X = 9;
+const BOX_PAD_X = 8;
 const MIN_ARROW_CLEAR_PX = 52;
-const MIN_INTERVAL_SPAN_PX = 114;
+const MIN_INTERVAL_SPAN_PX = 122;
 
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
+/**
+ * Formats alias symbols like x₁, y₁, y₂ with true italic base + lowered serif subscript
+ * matching textbook LaTeX math typesetting.
+ */
 
 /**
  * Accurate pixel width estimator calibrated for 'IBM Plex Mono' (weight 600)
@@ -82,28 +88,17 @@ interface FittedCellText {
   wasTruncated: boolean;
   isAlias: boolean;
   pixelWidth: number;
+  box: LayoutBox;
 }
 
-function fitValueTextToPixelBudget(
-  rawText: string,
+function fitApproxDecimalToBudget(
   decimalStr: string | undefined,
   numericVal: number | undefined,
+  fallbackRaw: string,
   maxPx: number,
   fontSize: number,
-  isAlias: boolean,
-  isExactSource: boolean
+  prefixApprox: boolean
 ): FittedCellText {
-  const initialW = estimateTextWidth(rawText, fontSize);
-  if (initialW <= maxPx || isAlias) {
-    return {
-      text: rawText,
-      fullText: rawText,
-      wasTruncated: false,
-      isAlias,
-      pixelWidth: initialW,
-    };
-  }
-
   let dec: Decimal | null = null;
   if (decimalStr && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(decimalStr.trim())) {
     try {
@@ -117,105 +112,140 @@ function fitValueTextToPixelBudget(
     dec = new Decimal(numericVal);
   }
 
-  if (dec) {
-    const prefix = isExactSource ? '≈' : '';
-    const formatCandidate = (s: string): string => `${prefix}${s.replace(/-/g, '−')}`;
-    const trimZero = (s: string): string =>
-      s.includes('.') && !s.includes('e') && !s.includes('E') ? s.replace(/\.?0+$/, '') : s;
+  const prefix = prefixApprox ? '≈ ' : '';
+  const fmt = (s: string): string => `${prefix}${s.replace(/-/g, '−')}`;
+  const trimZero = (s: string): string =>
+    s.includes('.') && !s.includes('e') && !s.includes('E') ? s.replace(/\.?0+$/, '') : s;
 
-    for (const sig of [12, 10, 9, 8, 7, 6, 5, 4, 3]) {
-      const cand = formatCandidate(trimZero(dec.toSignificantDigits(sig).toString()));
-      const candW = estimateTextWidth(cand, fontSize);
-      if (candW <= maxPx) {
+  if (dec) {
+    for (const sig of [6, 5, 4, 3]) {
+      const cand = fmt(trimZero(dec.toSignificantDigits(sig).toString()));
+      const box = buildPlainTextMathBox(cand, fontSize, '500');
+      if (box.width <= maxPx) {
         return {
           text: cand,
-          fullText: rawText,
+          fullText: fallbackRaw,
           wasTruncated: true,
           isAlias: false,
-          pixelWidth: candW,
+          pixelWidth: box.width,
+          box,
         };
       }
     }
-
-    for (const expDigits of [6, 5, 4, 3, 2, 1, 0]) {
-      const cand = formatCandidate(dec.toExponential(expDigits));
-      const candW = estimateTextWidth(cand, fontSize);
-      if (candW <= maxPx) {
+    for (const expDigits of [4, 3, 2, 1]) {
+      const cand = fmt(dec.toExponential(expDigits));
+      const box = buildPlainTextMathBox(cand, fontSize, '500');
+      if (box.width <= maxPx) {
         return {
           text: cand,
-          fullText: rawText,
+          fullText: fallbackRaw,
           wasTruncated: true,
           isAlias: false,
-          pixelWidth: candW,
+          pixelWidth: box.width,
+          box,
         };
       }
     }
   }
 
-  let trimmed = rawText;
-  while (trimmed.length > 2 && estimateTextWidth(`${trimmed}…`, fontSize) > maxPx) {
+  let trimmed = fallbackRaw;
+  while (trimmed.length > 2 && estimateTextWidth(`${prefix}${trimmed}…`, fontSize) > maxPx) {
     trimmed = trimmed.slice(0, -1);
   }
-  const finalStr = `${trimmed}…`;
+  const finalStr = `${prefix}${trimmed}…`;
+  const box = buildPlainTextMathBox(finalStr, fontSize, '500');
   return {
     text: finalStr,
-    fullText: rawText,
+    fullText: fallbackRaw,
     wasTruncated: true,
     isAlias: false,
-    pixelWidth: estimateTextWidth(finalStr, fontSize),
+    pixelWidth: box.width,
+    box,
   };
+}
+
+function buildCellFromExactOrDecimal(
+  exact: ExactNumberFormat | undefined,
+  decimalStr: string | undefined,
+  numericVal: number | undefined,
+  isCardanoNumerical: boolean,
+  fontSize: number,
+  maxApproxPx: number
+): FittedCellText {
+  const decision = classifyDisplayComplexity(exact, isCardanoNumerical);
+  if (decision === 'exact' && exact) {
+    const box = buildLatexMathBox(exact.latex, fontSize);
+    return {
+      text: exact.unicode,
+      fullText: exact.unicode,
+      wasTruncated: false,
+      isAlias: false,
+      pixelWidth: box.width,
+      box,
+    };
+  }
+
+  // Group 2 fallback: concise `≈ <value>` with full high-precision decimal/exact in tooltip
+  const rawFull = exact?.unicode ?? decimalStr ?? '?';
+  const rawExactClean = rawFull.replace(/-/g, '−');
+  if (rawExactClean !== '?' && !exact) {
+    const plainBox = buildPlainTextMathBox(rawExactClean, fontSize, '500');
+    if (plainBox.width <= maxApproxPx) {
+      return {
+        text: rawExactClean,
+        fullText: rawExactClean,
+        wasTruncated: false,
+        isAlias: false,
+        pixelWidth: plainBox.width,
+        box: plainBox,
+      };
+    }
+  }
+
+  return fitApproxDecimalToBudget(decimalStr, numericVal, rawFull, maxApproxPx, fontSize, true);
 }
 
 function getCompactPointXLabel(pt: SpecialPoint): FittedCellText {
   if (pt.isInfinity === 'neg') {
-    return { text: '−∞', fullText: '−∞', wasTruncated: false, isAlias: false, pixelWidth: estimateTextWidth('−∞', FONT_SIZE_X) };
+    const box = buildPlainTextMathBox('−∞', FONT_SIZE_X, '400');
+    return { text: '−∞', fullText: '−∞', wasTruncated: false, isAlias: false, pixelWidth: box.width, box };
   }
   if (pt.isInfinity === 'pos') {
-    return { text: '+∞', fullText: '+∞', wasTruncated: false, isAlias: false, pixelWidth: estimateTextWidth('+∞', FONT_SIZE_X) };
+    const box = buildPlainTextMathBox('+∞', FONT_SIZE_X, '400');
+    return { text: '+∞', fullText: '+∞', wasTruncated: false, isAlias: false, pixelWidth: box.width, box };
   }
   if (pt.alias) {
-    return { text: pt.alias, fullText: pt.xDecimal, wasTruncated: false, isAlias: true, pixelWidth: estimateTextWidth(pt.alias, FONT_SIZE_X) };
+    const box = buildAliasMathBox(pt.alias, FONT_SIZE_X);
+    return { text: pt.alias, fullText: pt.xDecimal, wasTruncated: false, isAlias: true, pixelWidth: box.width, box };
   }
-  const raw = pt.xExact ? pt.xExact.unicode : pt.xDecimal;
-  return fitValueTextToPixelBudget(
-    raw,
+  return buildCellFromExactOrDecimal(
+    pt.xExact,
     pt.xDecFull ?? pt.xDecimal,
     pt.xNumeric,
-    MAX_VALUE_TEXT_PX,
+    Boolean(pt.isCardanoNumerical),
     FONT_SIZE_X,
-    false,
-    Boolean(pt.xExact)
+    MAX_APPROX_TEXT_PX
   );
 }
 
 function getCompactValueLabel(pt: SpecialPoint): FittedCellText {
   if (pt.yAlias) {
     const full = pt.fValue?.exact?.unicode ?? pt.fValue?.decimalStr ?? pt.yAlias;
-    return { text: pt.yAlias, fullText: full, wasTruncated: false, isAlias: true, pixelWidth: estimateTextWidth(pt.yAlias, FONT_SIZE_FX) };
+    const box = buildAliasMathBox(pt.yAlias, FONT_SIZE_FX);
+    return { text: pt.yAlias, fullText: full, wasTruncated: false, isAlias: true, pixelWidth: box.width, box };
   }
-  if (pt.fValue?.exact) {
-    return fitValueTextToPixelBudget(
-      pt.fValue.exact.unicode,
+  if (pt.fValue) {
+    return buildCellFromExactOrDecimal(
+      pt.fValue.exact,
       pt.fValue.decimalStr,
       pt.fValue.numeric,
-      MAX_VALUE_TEXT_PX,
+      Boolean(pt.isCardanoNumerical),
       FONT_SIZE_FX,
-      false,
-      true
+      MAX_APPROX_TEXT_PX
     );
   }
-  if (pt.fValue?.decimalStr) {
-    return fitValueTextToPixelBudget(
-      pt.fValue.decimalStr,
-      pt.fValue.decimalStr,
-      pt.fValue.numeric,
-      MAX_VALUE_TEXT_PX,
-      FONT_SIZE_FX,
-      false,
-      false
-    );
-  }
-  return { text: '?', fullText: '?', wasTruncated: false, isAlias: false, pixelWidth: estimateTextWidth('?', FONT_SIZE_FX) };
+  const qBox = buildPlainTextMathBox('?', FONT_SIZE_FX, '500');
+  return { text: '?', fullText: '?', wasTruncated: false, isAlias: false, pixelWidth: qBox.width, box: qBox };
 }
 
 function getLimitLabel(
@@ -225,46 +255,54 @@ function getLimitLabel(
   fontSize = FONT_SIZE_LIMIT
 ): FittedCellText & { isInf: boolean } {
   const lim = side === 'left' ? pt.leftLimit : pt.rightLimit;
-  if (!lim) return { text: '', fullText: '', wasTruncated: false, isAlias: false, isInf: false, pixelWidth: 0 };
+  if (!lim) {
+    const emptyBox = buildPlainTextMathBox('', fontSize, '500');
+    return { text: '', fullText: '', wasTruncated: false, isAlias: false, isInf: false, pixelWidth: 0, box: emptyBox };
+  }
   if (side === 'left' && pt.yLeftAlias) {
+    const box = buildAliasMathBox(pt.yLeftAlias, fontSize);
     return {
       text: pt.yLeftAlias,
       fullText: lim.displayUnicode,
       wasTruncated: false,
       isAlias: true,
       isInf: false,
-      pixelWidth: estimateTextWidth(pt.yLeftAlias, fontSize),
+      pixelWidth: box.width,
+      box,
     };
   }
   if (side === 'right' && pt.yRightAlias) {
+    const box = buildAliasMathBox(pt.yRightAlias, fontSize);
     return {
       text: pt.yRightAlias,
       fullText: lim.displayUnicode,
       wasTruncated: false,
       isAlias: true,
       isInf: false,
-      pixelWidth: estimateTextWidth(pt.yRightAlias, fontSize),
+      pixelWidth: box.width,
+      box,
     };
   }
   const isInf = lim.kind === 'pos_inf' || lim.kind === 'neg_inf';
   if (isInf || lim.kind === 'dne' || lim.kind === 'uncertain') {
+    const box = buildPlainTextMathBox(lim.displayUnicode, fontSize, isInf ? '500' : '500');
     return {
       text: lim.displayUnicode,
       fullText: lim.displayUnicode,
       wasTruncated: false,
       isAlias: false,
       isInf,
-      pixelWidth: estimateTextWidth(lim.displayUnicode, fontSize),
+      pixelWidth: box.width,
+      box,
     };
   }
-  const fitted = fitValueTextToPixelBudget(
-    lim.displayUnicode,
+  const fitted = buildCellFromExactOrDecimal(
+    lim.exact,
     lim.decimalStr,
     lim.numeric,
-    maxPx,
-    fontSize,
     false,
-    Boolean(lim.exact)
+    fontSize,
+    maxPx
   );
   return { ...fitted, isInf: false };
 }
@@ -279,7 +317,7 @@ function formatPeriodShiftLabel(model: MathematicalDataModel): string {
   } else if (model.periodicity.periodNumeric && Number.isFinite(model.periodicity.periodNumeric)) {
     label = `(+ k·${Number(model.periodicity.periodNumeric.toFixed(3))})`;
   }
-  if (estimateTextWidth(label, FONT_SIZE_SHIFT) > MAX_VALUE_TEXT_PX && model.periodicity.periodNumeric) {
+  if (estimateTextWidth(label, FONT_SIZE_SHIFT) > MAX_APPROX_TEXT_PX && model.periodicity.periodNumeric) {
     label = `(+ k·${Number(model.periodicity.periodNumeric.toPrecision(5))})`;
   }
   return label;
@@ -445,36 +483,36 @@ export function renderVariationTableSvg(
     theme === 'dark'
       ? {
           bg: '#0E1013',
-          headerBg: '#1C2027',
-          border: 'rgba(255,255,255,0.14)',
-          subBorder: 'rgba(255,255,255,0.08)',
+          headerBg: '#16191F',
+          border: '#525965',
+          subBorder: 'rgba(255,255,255,0.14)',
           textPrimary: '#F2F4F7',
           textSecondary: '#9BA3B0',
-          signPos: '#5BB98C',
-          signNeg: '#DC7B84',
+          signPos: '#57C48B',
+          signNeg: '#E27D84',
           signZero: '#F2F4F7',
-          arrow: '#5BB98C',
-          aliasText: '#E0B46A',
-          infText: '#62C3CF',
-          asymptoteBar: '#788292',
-          slashStroke: '#5BB98C',
-          slashBg: 'rgba(91, 185, 140, 0.08)',
-          nonDiffBar: '#E0B46A',
+          arrow: '#57C48B',
+          aliasText: '#E2AE61',
+          infText: '#DFE4EC',
+          asymptoteBar: '#B8C0CC',
+          slashStroke: '#57C48B',
+          slashBg: 'rgba(87, 196, 139, 0.08)',
+          nonDiffBar: '#E2AE61',
         }
       : {
           bg: '#ffffff',
           headerBg: '#f8fafc',
-          border: '#cbd5e1',
-          subBorder: '#e2e8f0',
+          border: '#334155',
+          subBorder: '#cbd5e1',
           textPrimary: '#0f172a',
           textSecondary: '#475569',
           signPos: '#059669',
-          signNeg: '#e11d48',
+          signNeg: '#dc2626',
           signZero: '#0f172a',
           arrow: '#0284c7',
           aliasText: '#b45309',
-          infText: '#0369a1',
-          asymptoteBar: '#475569',
+          infText: '#0f172a',
+          asymptoteBar: '#334155',
           slashStroke: '#16a34a',
           slashBg: 'rgba(22, 163, 74, 0.05)',
           nonDiffBar: '#d97706',
@@ -502,17 +540,17 @@ export function renderVariationTableSvg(
   const isDraft = !model.canRenderVariationTable && Boolean(model.isDraftTable);
   const draftBannerH = isDraft ? 28 : 0;
 
-  const padX = 16;
-  const padTop = 16;
-  const padBot = 16;
-  const labelColW = 68;
+  const hasAnyTitle = subTables.some((s) => Boolean(s.title));
+  const padX = 1;
+  const padTop = isDraft || hasAnyTitle ? 8 : 1;
+  const padBot = 1;
+  const labelColW = 74;
   const ellipsisColW = isPeriodicFullReal ? 44 : 0;
-  const rowXH = isPeriodicFullReal ? 56 : 46;
-  const rowFpH = 46;
-  const rowFH = 186;
-  const tableH = rowXH + rowFpH + rowFH;
+  const baseRowXH = isPeriodicFullReal ? 58 : 48;
+  const rowFpH = 48;
+  const baseRowFH = 198;
   const titleBarH = 26;
-  const gapBetweenTables = 24;
+  const gapBetweenTables = 20;
 
   // Measure each subtable first to determine overall SVG canvas width & height
   interface MeasuredCol {
@@ -542,8 +580,10 @@ export function renderVariationTableSvg(
     rightLevelY: number[];
     offsetY: number;
     yRowX0: number;
+    rowXH: number;
     yRowFp0: number;
     yRowF0: number;
+    rowFH: number;
     yRowFEnd: number;
     yFTop: number;
     yFMid: number;
@@ -559,83 +599,18 @@ export function renderVariationTableSvg(
     const pts = sub.points;
     const ivs = sub.intervals;
     const headerOffset = sub.title ? titleBarH : 0;
-    const yRowX0 = runningY + headerOffset;
-    const yRowFp0 = yRowX0 + rowXH;
-    const yRowF0 = yRowFp0 + rowFpH;
-    const yRowFEnd = yRowF0 + rowFH;
 
-    const yFTop = yRowF0 + 34;
-    const yFMid = yRowF0 + rowFH / 2;
-    const yFBot = yRowFEnd - 30;
-
-    const leftLevelY: number[] = new Array(pts.length).fill(yFMid);
-    const rightLevelY: number[] = new Array(pts.length).fill(yFMid);
-
-    for (let i = 0; i < pts.length; i++) {
-      const pt = pts[i];
-      const leftIv = i > 0 ? ivs[i - 1] : undefined;
-      const rightIv = i < ivs.length ? ivs[i] : undefined;
-
-      if (pt.isInfinity === 'neg') {
-        const lim = pt.rightLimit;
-        if (lim?.kind === 'pos_inf') rightLevelY[i] = yFTop;
-        else if (lim?.kind === 'neg_inf') rightLevelY[i] = yFBot;
-        else if (rightIv?.inDomain && rightIv.monotonicity === 'increasing') rightLevelY[i] = yFBot;
-        else if (rightIv?.inDomain && rightIv.monotonicity === 'decreasing') rightLevelY[i] = yFTop;
-        else rightLevelY[i] = yFMid;
-        leftLevelY[i] = rightLevelY[i];
-        continue;
-      }
-
-      if (pt.isInfinity === 'pos') {
-        const lim = pt.leftLimit;
-        if (lim?.kind === 'pos_inf') leftLevelY[i] = yFTop;
-        else if (lim?.kind === 'neg_inf') leftLevelY[i] = yFBot;
-        else if (leftIv?.inDomain && leftIv.monotonicity === 'increasing') leftLevelY[i] = yFTop;
-        else if (leftIv?.inDomain && leftIv.monotonicity === 'decreasing') leftLevelY[i] = yFBot;
-        else leftLevelY[i] = yFMid;
-        rightLevelY[i] = leftLevelY[i];
-        continue;
-      }
-
-      if (pt.inDomain && pt.fExists) {
-        const lMono = leftIv?.inDomain ? leftIv.monotonicity : undefined;
-        const rMono = rightIv?.inDomain ? rightIv.monotonicity : undefined;
-
-        let yLvl = yFMid;
-        if (lMono === 'increasing' && rMono === 'decreasing') yLvl = yFTop;
-        else if (lMono === 'decreasing' && rMono === 'increasing') yLvl = yFBot;
-        else if (!lMono && rMono === 'increasing') yLvl = yFBot;
-        else if (!lMono && rMono === 'decreasing') yLvl = yFTop;
-        else if (lMono === 'increasing' && !rMono) yLvl = yFTop;
-        else if (lMono === 'decreasing' && !rMono) yLvl = yFBot;
-
-        leftLevelY[i] = yLvl;
-        rightLevelY[i] = yLvl;
-      } else {
-        const lLim = pt.leftLimit;
-        const rLim = pt.rightLimit;
-
-        if (lLim?.kind === 'pos_inf') leftLevelY[i] = yFTop;
-        else if (lLim?.kind === 'neg_inf') leftLevelY[i] = yFBot;
-        else if (leftIv?.inDomain && leftIv.monotonicity === 'increasing') leftLevelY[i] = yFTop;
-        else if (leftIv?.inDomain && leftIv.monotonicity === 'decreasing') leftLevelY[i] = yFBot;
-        else leftLevelY[i] = yFMid;
-
-        if (rLim?.kind === 'pos_inf') rightLevelY[i] = yFTop;
-        else if (rLim?.kind === 'neg_inf') rightLevelY[i] = yFBot;
-        else if (rightIv?.inDomain && rightIv.monotonicity === 'increasing') rightLevelY[i] = yFBot;
-        else if (rightIv?.inDomain && rightIv.monotonicity === 'decreasing') rightLevelY[i] = yFTop;
-        else rightLevelY[i] = yFMid;
-      }
-    }
-
+    // First measure all column labels & values to determine exact dynamic row heights!
     const cols: MeasuredCol[] = [];
+    let maxXAscent = 9;
+    let maxXDescent = 9;
     for (let i = 0; i < pts.length; i++) {
       const pt = pts[i];
       const leftIv = i > 0 ? ivs[i - 1] : undefined;
       const rightIv = i < ivs.length ? ivs[i] : undefined;
       const xLbl = getCompactPointXLabel(pt);
+      maxXAscent = Math.max(maxXAscent, xLbl.box.ascent);
+      maxXDescent = Math.max(maxXDescent, xLbl.box.descent);
       const shiftW = isPeriodicFullReal && !pt.isInfinity ? estimateTextWidth(periodShiftSuffix, FONT_SIZE_SHIFT) : 0;
       const xHalf = Math.max(xLbl.pixelWidth, shiftW) / 2 + CELL_SIDE_PAD_PX;
 
@@ -680,7 +655,7 @@ export function renderVariationTableSvg(
           boxRightExtent = w / 2 + BOX_PAD_X;
         }
       } else if (pt.isInfinity === 'neg') {
-        const lim = getLimitLabel(pt, 'right', MAX_VALUE_TEXT_PX, FONT_SIZE_FX);
+        const lim = getLimitLabel(pt, 'right', MAX_APPROX_TEXT_PX, FONT_SIZE_FX);
         centerVal = lim;
         const w = lim.text ? lim.pixelWidth : 18;
         fRightW = w / 2 + CELL_SIDE_PAD_PX;
@@ -688,7 +663,7 @@ export function renderVariationTableSvg(
         boxLeftExtent = w / 2 + BOX_PAD_X;
         boxRightExtent = w / 2 + BOX_PAD_X;
       } else if (pt.isInfinity === 'pos') {
-        const lim = getLimitLabel(pt, 'left', MAX_VALUE_TEXT_PX, FONT_SIZE_FX);
+        const lim = getLimitLabel(pt, 'left', MAX_APPROX_TEXT_PX, FONT_SIZE_FX);
         centerVal = lim;
         const w = lim.text ? lim.pixelWidth : 18;
         fLeftW = w / 2 + CELL_SIDE_PAD_PX;
@@ -725,6 +700,98 @@ export function renderVariationTableSvg(
       });
     }
 
+    // Dynamic x-row height so stacked fractions like (9 - sqrt(93))/3 breathe comfortably
+    const xRowNeeded = isPeriodicFullReal
+      ? Math.ceil(maxXAscent + maxXDescent + 38)
+      : Math.ceil(maxXAscent + maxXDescent + 18);
+    const subRowXH = Math.max(baseRowXH, xRowNeeded);
+
+    // Determine provisional vertical levels (top / mid / bottom) to compute dynamic f(x) row height
+    const tmpLevels: Array<'top' | 'mid' | 'bot'> = [];
+    const tmpRightLevels: Array<'top' | 'mid' | 'bot'> = [];
+    let maxTopExtent = 20;
+    let maxBotExtent = 20;
+
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      const leftIv = i > 0 ? ivs[i - 1] : undefined;
+      const rightIv = i < ivs.length ? ivs[i] : undefined;
+      let lTag: 'top' | 'mid' | 'bot' = 'mid';
+      let rTag: 'top' | 'mid' | 'bot' = 'mid';
+
+      if (pt.isInfinity === 'neg') {
+        const lim = pt.rightLimit;
+        if (lim?.kind === 'pos_inf') rTag = 'top';
+        else if (lim?.kind === 'neg_inf') rTag = 'bot';
+        else if (rightIv?.inDomain && rightIv.monotonicity === 'increasing') rTag = 'bot';
+        else if (rightIv?.inDomain && rightIv.monotonicity === 'decreasing') rTag = 'top';
+        lTag = rTag;
+      } else if (pt.isInfinity === 'pos') {
+        const lim = pt.leftLimit;
+        if (lim?.kind === 'pos_inf') lTag = 'top';
+        else if (lim?.kind === 'neg_inf') lTag = 'bot';
+        else if (leftIv?.inDomain && leftIv.monotonicity === 'increasing') lTag = 'top';
+        else if (leftIv?.inDomain && leftIv.monotonicity === 'decreasing') lTag = 'bot';
+        rTag = lTag;
+      } else if (pt.inDomain && pt.fExists) {
+        const lMono = leftIv?.inDomain ? leftIv.monotonicity : undefined;
+        const rMono = rightIv?.inDomain ? rightIv.monotonicity : undefined;
+        if (lMono === 'increasing' && rMono === 'decreasing') lTag = 'top';
+        else if (lMono === 'decreasing' && rMono === 'increasing') lTag = 'bot';
+        else if (!lMono && rMono === 'increasing') lTag = 'bot';
+        else if (!lMono && rMono === 'decreasing') lTag = 'top';
+        else if (lMono === 'increasing' && !rMono) lTag = 'top';
+        else if (lMono === 'decreasing' && !rMono) lTag = 'bot';
+        rTag = lTag;
+      } else {
+        const lLim = pt.leftLimit;
+        const rLim = pt.rightLimit;
+        if (lLim?.kind === 'pos_inf') lTag = 'top';
+        else if (lLim?.kind === 'neg_inf') lTag = 'bot';
+        else if (leftIv?.inDomain && leftIv.monotonicity === 'increasing') lTag = 'top';
+        else if (leftIv?.inDomain && leftIv.monotonicity === 'decreasing') lTag = 'bot';
+
+        if (rLim?.kind === 'pos_inf') rTag = 'top';
+        else if (rLim?.kind === 'neg_inf') rTag = 'bot';
+        else if (rightIv?.inDomain && rightIv.monotonicity === 'increasing') rTag = 'bot';
+        else if (rightIv?.inDomain && rightIv.monotonicity === 'decreasing') rTag = 'top';
+      }
+
+      tmpLevels.push(lTag);
+      tmpRightLevels.push(rTag);
+
+      const mc = cols[i];
+      const checkBox = (box: LayoutBox | undefined, tag: 'top' | 'mid' | 'bot') => {
+        if (!box) return;
+        const total = box.ascent + box.descent;
+        if (tag === 'top') maxTopExtent = Math.max(maxTopExtent, total);
+        if (tag === 'bot') maxBotExtent = Math.max(maxBotExtent, total);
+      };
+      if (mc.centerVal) checkBox(mc.centerVal.box, lTag);
+      if (mc.leftLim && mc.leftLim.text && leftIv?.inDomain) checkBox(mc.leftLim.box, lTag);
+      if (mc.rightLim && mc.rightLim.text && rightIv?.inDomain) checkBox(mc.rightLim.box, rTag);
+    }
+
+    const extraTop = Math.max(0, maxTopExtent - 20);
+    const extraBot = Math.max(0, maxBotExtent - 20);
+    const subRowFH = Math.max(baseRowFH, Math.ceil(baseRowFH + extraTop * 0.85 + extraBot * 0.85));
+
+    const yRowX0 = runningY + headerOffset;
+    const yRowFp0 = yRowX0 + subRowXH;
+    const yRowF0 = yRowFp0 + rowFpH;
+    const yRowFEnd = yRowF0 + subRowFH;
+
+    const topPadClear = Math.max(30, Math.ceil(maxTopExtent * 0.52 + 16));
+    const botPadClear = Math.max(28, Math.ceil(maxBotExtent * 0.52 + 14));
+    const yFTop = yRowF0 + topPadClear;
+    const yFMid = yRowF0 + subRowFH / 2;
+    const yFBot = yRowFEnd - botPadClear;
+
+    const mapLevel = (tag: 'top' | 'mid' | 'bot') =>
+      tag === 'top' ? yFTop : tag === 'bot' ? yFBot : yFMid;
+    const leftLevelY = tmpLevels.map(mapLevel);
+    const rightLevelY = tmpRightLevels.map(mapLevel);
+
     const colX: number[] = [];
     const startGridX = padX + labelColW;
     const gridLeftX = startGridX + ellipsisColW;
@@ -754,6 +821,7 @@ export function renderVariationTableSvg(
       maxTableRightX = Math.max(tableRightX, titleRightX);
     }
 
+    const subTableH = subRowXH + rowFpH + subRowFH;
     measured.push({
       sub,
       cols,
@@ -765,8 +833,10 @@ export function renderVariationTableSvg(
       rightLevelY,
       offsetY: runningY,
       yRowX0,
+      rowXH: subRowXH,
       yRowFp0,
       yRowF0,
+      rowFH: subRowFH,
       yRowFEnd,
       yFTop,
       yFMid,
@@ -774,7 +844,7 @@ export function renderVariationTableSvg(
       endMargin,
     });
 
-    runningY += headerOffset + tableH + gapBetweenTables;
+    runningY += headerOffset + subTableH + gapBetweenTables;
   }
 
   // Gently align right edges when multiple subtables exist or when title needs slightly more width
@@ -791,7 +861,7 @@ export function renderVariationTableSvg(
   }
 
   const totalW = Math.round(maxTableRightX + padX);
-  const totalH = Math.round(Math.max(tableH + padTop + padBot, runningY - gapBetweenTables + padBot));
+  const totalH = Math.round(Math.max(baseRowXH + rowFpH + baseRowFH + padTop + padBot, runningY - gapBetweenTables + padBot));
 
   const elements: string[] = [];
   const layouts: SubTableSvgLayout[] = [];
@@ -805,7 +875,7 @@ export function renderVariationTableSvg(
     </pattern>
   </defs>`);
 
-  elements.push(`<rect x="0" y="0" width="${totalW}" height="${totalH}" rx="6" fill="${palette.bg}" />`);
+  elements.push(`<rect x="0" y="0" width="${totalW}" height="${totalH}" fill="${palette.bg}" />`);
 
   if (isDraft) {
     const draftBannerLabel =
@@ -831,13 +901,16 @@ export function renderVariationTableSvg(
       rightLevelY,
       offsetY,
       yRowX0,
+      rowXH,
       yRowFp0,
       yRowF0,
+      rowFH,
       yRowFEnd,
       yFTop,
       yFMid,
       yFBot,
     } = m;
+    const tableH = rowXH + rowFpH + rowFH;
     const pts = sub.points;
     const ivs = sub.intervals;
     const startGridX = padX + labelColW;
@@ -922,22 +995,22 @@ export function renderVariationTableSvg(
       }
     }
 
-    // Outer Table Frame & Horizontal Rules
-    elements.push(`<rect x="${padX}" y="${yRowX0}" width="${tableW}" height="${tableH}" fill="none" stroke="${palette.border}" stroke-width="1.5" />`);
-    elements.push(`<line x1="${startGridX}" y1="${yRowX0}" x2="${startGridX}" y2="${yRowFEnd}" stroke="${palette.border}" stroke-width="1.5" />`);
-    elements.push(`<line x1="${padX}" y1="${yRowFp0}" x2="${tableRightX}" y2="${yRowFp0}" stroke="${palette.border}" stroke-width="1.25" />`);
-    elements.push(`<line x1="${padX}" y1="${yRowF0}" x2="${tableRightX}" y2="${yRowF0}" stroke="${palette.border}" stroke-width="1.25" />`);
+    // Outer Table Frame & Horizontal Rules (crisp 1px textbook grid)
+    elements.push(`<rect x="${padX}" y="${yRowX0}" width="${tableW}" height="${tableH}" fill="none" stroke="${palette.border}" stroke-width="1.15" shape-rendering="crispEdges" />`);
+    elements.push(`<line x1="${startGridX}" y1="${yRowX0}" x2="${startGridX}" y2="${yRowFEnd}" stroke="${palette.border}" stroke-width="1.15" shape-rendering="crispEdges" />`);
+    elements.push(`<line x1="${padX}" y1="${yRowFp0}" x2="${tableRightX}" y2="${yRowFp0}" stroke="${palette.border}" stroke-width="1.15" shape-rendering="crispEdges" />`);
+    elements.push(`<line x1="${padX}" y1="${yRowF0}" x2="${tableRightX}" y2="${yRowF0}" stroke="${palette.border}" stroke-width="1.15" shape-rendering="crispEdges" />`);
 
-    // Row Headers
+    // Row Headers (refined bold italic math serif)
     const headerCenterX = padX + labelColW / 2;
     elements.push(
-      `<text x="${headerCenterX}" y="${yRowX0 + rowXH / 2}" text-anchor="middle" dominant-baseline="central" fill="${palette.textPrimary}" font-family="'IBM Plex Mono', monospace" font-size="15" font-style="italic" font-weight="600">x</text>`
+      `<text x="${headerCenterX}" y="${yRowX0 + rowXH / 2}" text-anchor="middle" dominant-baseline="central" fill="${palette.textPrimary}" font-family="${MATH_SERIF_FONT}" font-size="18" font-style="italic" font-weight="700">x</text>`
     );
     elements.push(
-      `<text x="${headerCenterX}" y="${yRowFp0 + rowFpH / 2}" text-anchor="middle" dominant-baseline="central" fill="${palette.textPrimary}" font-family="'IBM Plex Mono', monospace" font-size="15" font-style="italic" font-weight="600">f′(x)</text>`
+      `<text x="${headerCenterX}" y="${yRowFp0 + rowFpH / 2}" text-anchor="middle" dominant-baseline="central" fill="${palette.textPrimary}" font-family="${MATH_SERIF_FONT}" font-size="18" font-style="italic" font-weight="700">f′(x)</text>`
     );
     elements.push(
-      `<text x="${headerCenterX}" y="${yRowF0 + rowFH / 2}" text-anchor="middle" dominant-baseline="central" fill="${palette.textPrimary}" font-family="'IBM Plex Mono', monospace" font-size="15" font-style="italic" font-weight="600">f(x)</text>`
+      `<text x="${headerCenterX}" y="${yRowF0 + rowFH / 2}" text-anchor="middle" dominant-baseline="central" fill="${palette.textPrimary}" font-family="${MATH_SERIF_FONT}" font-size="18" font-style="italic" font-weight="700">f(x)</text>`
     );
 
     const rightSideStartBoxes: Array<{ cx: number; cy: number; hw: number; hh: number }> = [];
@@ -953,14 +1026,12 @@ export function renderVariationTableSvg(
       // 1. x row label (+ periodic kT sub-annotation when periodic on full R)
       const xLbl = mc.xLbl;
       const xColor = pt.isInfinity ? palette.infText : xLbl.isAlias ? palette.aliasText : palette.textPrimary;
-      const xPrimaryY = isPeriodicFullReal ? yRowX0 + 20 : yRowX0 + rowXH / 2;
-      const xTitleTag = xLbl.wasTruncated ? `<title>${escapeXml(xLbl.fullText)}</title>` : '';
-      elements.push(
-        `<text x="${cx}" y="${xPrimaryY}" text-anchor="middle" dominant-baseline="central" fill="${xColor}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_X}" font-weight="600">${xTitleTag}${escapeXml(xLbl.text)}</text>`
-      );
+      const xPrimaryY = isPeriodicFullReal ? yRowX0 + Math.round((rowXH - 18) / 2) : yRowX0 + rowXH / 2;
+      const xTooltip = xLbl.wasTruncated ? xLbl.fullText : undefined;
+      elements.push(renderAnchoredMathBox(xLbl.box, cx, xPrimaryY, 'middle', xColor, xTooltip));
       if (isPeriodicFullReal && !pt.isInfinity) {
         elements.push(
-          `<text x="${cx}" y="${yRowX0 + 41}" text-anchor="middle" dominant-baseline="central" fill="${palette.aliasText}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_SHIFT}" font-weight="500">${escapeXml(periodShiftSuffix)}</text>`
+          `<text x="${cx}" y="${yRowX0 + rowXH - 12}" text-anchor="middle" dominant-baseline="central" fill="${palette.aliasText}" font-family="${MATH_SERIF_FONT}" font-size="${FONT_SIZE_SHIFT}" font-style="italic" font-weight="500">${escapeXml(periodShiftSuffix)}</text>`
         );
       }
 
@@ -972,64 +1043,63 @@ export function renderVariationTableSvg(
         leftHatched && !rightHatched ? cx + 10 : rightHatched && !leftHatched ? cx - 10 : cx;
       if (!pt.isInfinity) {
         if (!pt.inDomain) {
-          // Double vertical bar || across f'(x) and f(x) rows
+          // Crisp full-height double vertical bar || across f'(x) and f(x) rows
           elements.push(
-            `<line x1="${cx - 2.5}" y1="${yRowFp0 + 4}" x2="${cx - 2.5}" y2="${yRowFEnd - 4}" stroke="${palette.asymptoteBar}" stroke-width="1.5" />` +
-            `<line x1="${cx + 2.5}" y1="${yRowFp0 + 4}" x2="${cx + 2.5}" y2="${yRowFEnd - 4}" stroke="${palette.asymptoteBar}" stroke-width="1.5" />`
+            `<line x1="${(cx - 2.5).toFixed(1)}" y1="${yRowFp0}" x2="${(cx - 2.5).toFixed(1)}" y2="${yRowFEnd}" stroke="${palette.asymptoteBar}" stroke-width="1.35" shape-rendering="crispEdges" />` +
+            `<line x1="${(cx + 2.5).toFixed(1)}" y1="${yRowFp0}" x2="${(cx + 2.5).toFixed(1)}" y2="${yRowFEnd}" stroke="${palette.asymptoteBar}" stroke-width="1.35" shape-rendering="crispEdges" />`
           );
         } else if (!pt.fPrimeExists) {
           // Non-differentiable point where f(x) exists -> || in f'(x) row!
           elements.push(
-            `<line x1="${fpX - 2.2}" y1="${yRowFp0 + 6}" x2="${fpX - 2.2}" y2="${yRowF0 - 6}" stroke="${palette.nonDiffBar}" stroke-width="1.5" />` +
-            `<line x1="${fpX + 2.2}" y1="${yRowFp0 + 6}" x2="${fpX + 2.2}" y2="${yRowF0 - 6}" stroke="${palette.nonDiffBar}" stroke-width="1.5" />`
+            `<line x1="${(fpX - 2.2).toFixed(1)}" y1="${yRowFp0 + 2}" x2="${(fpX - 2.2).toFixed(1)}" y2="${yRowF0 - 2}" stroke="${palette.nonDiffBar}" stroke-width="1.35" shape-rendering="crispEdges" />` +
+            `<line x1="${(fpX + 2.2).toFixed(1)}" y1="${yRowFp0 + 2}" x2="${(fpX + 2.2).toFixed(1)}" y2="${yRowF0 - 2}" stroke="${palette.nonDiffBar}" stroke-width="1.35" shape-rendering="crispEdges" />`
           );
         } else if (pt.fPrimeValue?.isZero) {
           // Vertical dashed tick above & below 0 in BOTH Vietnamese & European modes!
           if ((isPeriodicFullReal || (i > 0 && i < pts.length - 1)) && !leftHatched && !rightHatched) {
             elements.push(
-              `<line x1="${fpX}" y1="${yRowFp0 + 2}" x2="${fpX}" y2="${fpMidY - 11}" stroke="${palette.border}" stroke-width="1.15" stroke-dasharray="3 3" />` +
-              `<line x1="${fpX}" y1="${fpMidY + 11}" x2="${fpX}" y2="${yRowF0 - 2}" stroke="${palette.border}" stroke-width="1.15" stroke-dasharray="3 3" />`
+              `<line x1="${fpX}" y1="${yRowFp0 + 1}" x2="${fpX}" y2="${fpMidY - 11}" stroke="${palette.border}" stroke-width="1" stroke-dasharray="3 3" shape-rendering="crispEdges" />` +
+              `<line x1="${fpX}" y1="${fpMidY + 11}" x2="${fpX}" y2="${yRowF0 - 1}" stroke="${palette.border}" stroke-width="1" stroke-dasharray="3 3" shape-rendering="crispEdges" />`
             );
           }
           elements.push(
-            `<text x="${fpX}" y="${fpMidY}" text-anchor="middle" dominant-baseline="central" fill="${palette.signZero}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_FX}" font-weight="600">0</text>`
+            `<text x="${fpX}" y="${fpMidY}" text-anchor="middle" dominant-baseline="central" fill="${palette.signZero}" font-family="${MATH_SERIF_FONT}" font-size="${FONT_SIZE_FX}" font-weight="500">0</text>`
           );
         }
       }
 
-      // 3. f(x) row labels & bounding boxes
+      // 3. f(x) row labels & exact bounding boxes for collision-free diagonal arrows
+      const makeTightBox = (boxCx: number, boxAxisY: number, lBox: LayoutBox, padX = BOX_PAD_X, padY = 5) => {
+        const hh = Math.max(lBox.ascent, lBox.descent) + padY;
+        return { cx: boxCx, cy: boxAxisY + (lBox.descent - lBox.ascent) / 2, hw: lBox.width / 2 + padX, hh };
+      };
+
       if (pt.isInfinity === 'neg') {
         const lim = mc.centerVal;
         if (lim && lim.text && rightIv?.inDomain) {
           const cy = rightLevelY[i];
-          const w = lim.pixelWidth;
           const color = lim.isInf ? palette.infText : lim.isAlias ? palette.aliasText : palette.textPrimary;
-          const tTag = lim.wasTruncated ? `<title>${escapeXml(lim.fullText)}</title>` : '';
-          elements.push(
-            `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" fill="${color}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_FX}" font-weight="600">${tTag}${escapeXml(lim.text)}</text>`
-          );
-          rightSideStartBoxes[i] = { cx, cy, hw: w / 2 + BOX_PAD_X, hh: 16 };
+          const tooltip = lim.wasTruncated ? lim.fullText : undefined;
+          elements.push(renderAnchoredMathBox(lim.box, cx, cy, 'middle', color, tooltip));
+          rightSideStartBoxes[i] = makeTightBox(cx, cy, lim.box);
           leftSideEndBoxes[i] = rightSideStartBoxes[i];
         }
       } else if (pt.isInfinity === 'pos') {
         const lim = mc.centerVal;
         if (lim && lim.text && leftIv?.inDomain) {
           const cy = leftLevelY[i];
-          const w = lim.pixelWidth;
           const color = lim.isInf ? palette.infText : lim.isAlias ? palette.aliasText : palette.textPrimary;
-          const tTag = lim.wasTruncated ? `<title>${escapeXml(lim.fullText)}</title>` : '';
-          elements.push(
-            `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" fill="${color}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_FX}" font-weight="600">${tTag}${escapeXml(lim.text)}</text>`
-          );
-          leftSideEndBoxes[i] = { cx, cy, hw: w / 2 + BOX_PAD_X, hh: 16 };
+          const tooltip = lim.wasTruncated ? lim.fullText : undefined;
+          elements.push(renderAnchoredMathBox(lim.box, cx, cy, 'middle', color, tooltip));
+          leftSideEndBoxes[i] = makeTightBox(cx, cy, lim.box);
           rightSideStartBoxes[i] = leftSideEndBoxes[i];
         }
       } else if (pt.inDomain && pt.fExists && mc.centerVal) {
         const val = mc.centerVal;
         const cy = leftLevelY[i];
-        const w = val.pixelWidth;
+        const w = val.box.width;
         const color = val.isAlias ? palette.aliasText : palette.textPrimary;
-        const tTag = val.wasTruncated ? `<title>${escapeXml(val.fullText)}</title>` : '';
+        const tooltip = val.wasTruncated ? val.fullText : undefined;
 
         const labelX = cx + mc.centerOffsetX;
         const boxCx =
@@ -1039,10 +1109,8 @@ export function renderVariationTableSvg(
               ? labelX - w / 2
               : cx;
 
-        elements.push(
-          `<text x="${labelX}" y="${cy}" text-anchor="${mc.centerAnchor}" dominant-baseline="central" fill="${color}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_FX}" font-weight="600">${tTag}${escapeXml(val.text)}</text>`
-        );
-        const box = { cx: boxCx, cy, hw: w / 2 + BOX_PAD_X, hh: 16 };
+        elements.push(renderAnchoredMathBox(val.box, labelX, cy, mc.centerAnchor, color, tooltip));
+        const box = makeTightBox(boxCx, cy, val.box);
         leftSideEndBoxes[i] = box;
         rightSideStartBoxes[i] = box;
       } else {
@@ -1051,27 +1119,23 @@ export function renderVariationTableSvg(
         const rLim = mc.rightLim;
 
         if (lLim && lLim.text && leftIv?.inDomain) {
-          const wL = lLim.pixelWidth;
+          const wL = lLim.box.width;
           const anchorX = cx - 10 - wL / 2;
           const cy = leftLevelY[i];
           const color = lLim.isInf ? palette.infText : lLim.isAlias ? palette.aliasText : palette.textPrimary;
-          const tTag = lLim.wasTruncated ? `<title>${escapeXml(lLim.fullText)}</title>` : '';
-          elements.push(
-            `<text x="${cx - 10}" y="${cy}" text-anchor="end" dominant-baseline="central" fill="${color}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_LIMIT}" font-weight="600">${tTag}${escapeXml(lLim.text)}</text>`
-          );
-          leftSideEndBoxes[i] = { cx: anchorX, cy, hw: wL / 2 + 8, hh: 14 };
+          const tooltip = lLim.wasTruncated ? lLim.fullText : undefined;
+          elements.push(renderAnchoredMathBox(lLim.box, cx - 10, cy, 'end', color, tooltip));
+          leftSideEndBoxes[i] = makeTightBox(anchorX, cy, lLim.box, 7, 4);
         }
 
         if (rLim && rLim.text && rightIv?.inDomain) {
-          const wR = rLim.pixelWidth;
+          const wR = rLim.box.width;
           const anchorX = cx + 10 + wR / 2;
           const cy = rightLevelY[i];
           const color = rLim.isInf ? palette.infText : rLim.isAlias ? palette.aliasText : palette.textPrimary;
-          const tTag = rLim.wasTruncated ? `<title>${escapeXml(rLim.fullText)}</title>` : '';
-          elements.push(
-            `<text x="${cx + 10}" y="${cy}" text-anchor="start" dominant-baseline="central" fill="${color}" font-family="'IBM Plex Mono', monospace" font-size="${FONT_SIZE_LIMIT}" font-weight="600">${tTag}${escapeXml(rLim.text)}</text>`
-          );
-          rightSideStartBoxes[i] = { cx: anchorX, cy, hw: wR / 2 + 8, hh: 14 };
+          const tooltip = rLim.wasTruncated ? rLim.fullText : undefined;
+          elements.push(renderAnchoredMathBox(rLim.box, cx + 10, cy, 'start', color, tooltip));
+          rightSideStartBoxes[i] = makeTightBox(anchorX, cy, rLim.box, 7, 4);
         }
       }
     }
@@ -1094,7 +1158,7 @@ export function renderVariationTableSvg(
               ? palette.aliasText
               : palette.textSecondary;
       elements.push(
-        `<text x="${midX}" y="${fpMidY}" text-anchor="middle" dominant-baseline="central" fill="${signColor}" font-family="'IBM Plex Mono', monospace" font-size="16" font-weight="700">${escapeXml(signText)}</text>`
+        `<text x="${midX}" y="${fpMidY}" text-anchor="middle" dominant-baseline="central" fill="${signColor}" font-family="${MATH_SERIF_FONT}" font-size="18" font-weight="500">${escapeXml(signText)}</text>`
       );
 
       const boxA = rightSideStartBoxes[i];
@@ -1109,8 +1173,8 @@ export function renderVariationTableSvg(
       const ux = dx / dist;
       const uy = dy / dist;
 
-      const trimA = rayBoxExitDist(ux, uy, boxA.hw, boxA.hh) + 5;
-      const trimB = rayBoxExitDist(-ux, -uy, boxB.hw, boxB.hh) + 6;
+      const trimA = rayBoxExitDist(ux, uy, boxA.hw, boxA.hh) + 6;
+      const trimB = rayBoxExitDist(-ux, -uy, boxB.hw, boxB.hh) + 7;
       if (trimA + trimB >= dist - 8) continue;
 
       const sx = boxA.cx + ux * trimA;
@@ -1123,23 +1187,23 @@ export function renderVariationTableSvg(
         const fMidX = (sx + ex) / 2;
         const fMidY = (sy + ey) / 2;
         elements.push(
-          `<line x1="${sx.toFixed(2)}" y1="${sy.toFixed(2)}" x2="${ex.toFixed(2)}" y2="${ey.toFixed(2)}" stroke="${palette.aliasText}" stroke-width="1.6" stroke-dasharray="5 4" opacity="0.7" />` +
-            `<circle cx="${fMidX.toFixed(2)}" cy="${fMidY.toFixed(2)}" r="11" fill="${palette.bg}" stroke="${palette.aliasText}" stroke-width="1.2" />` +
-            `<text x="${fMidX.toFixed(2)}" y="${fMidY.toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="${palette.aliasText}" font-family="'IBM Plex Mono', monospace" font-size="13" font-weight="700">?</text>`
+          `<line x1="${sx.toFixed(2)}" y1="${sy.toFixed(2)}" x2="${ex.toFixed(2)}" y2="${ey.toFixed(2)}" stroke="${palette.aliasText}" stroke-width="1.5" stroke-dasharray="5 4" opacity="0.7" shape-rendering="geometricPrecision" />` +
+            `<circle cx="${fMidX.toFixed(2)}" cy="${fMidY.toFixed(2)}" r="11" fill="${palette.bg}" stroke="${palette.aliasText}" stroke-width="1.15" />` +
+            `<text x="${fMidX.toFixed(2)}" y="${fMidY.toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="${palette.aliasText}" font-family="${MATH_SERIF_FONT}" font-size="14" font-weight="600">?</text>`
         );
         continue;
       }
 
-      const arrowLen = 9;
-      const arrowHalfW = 4.2;
-      const baseCenterX = ex - ux * arrowLen;
-      const baseCenterY = ey - uy * arrowLen;
+      const arrowLen = 8.5;
+      const arrowHalfW = 3.4;
+      const baseCenterX = ex - ux * (arrowLen - 0.6);
+      const baseCenterY = ey - uy * (arrowLen - 0.6);
       const perpX = -uy;
       const perpY = ux;
-      const p1x = baseCenterX + perpX * arrowHalfW;
-      const p1y = baseCenterY + perpY * arrowHalfW;
-      const p2x = baseCenterX - perpX * arrowHalfW;
-      const p2y = baseCenterY - perpY * arrowHalfW;
+      const p1x = ex - ux * arrowLen + perpX * arrowHalfW;
+      const p1y = ey - uy * arrowLen + perpY * arrowHalfW;
+      const p2x = ex - ux * arrowLen - perpX * arrowHalfW;
+      const p2y = ey - uy * arrowLen - perpY * arrowHalfW;
 
       const arrowColor =
         iv.monotonicity === 'increasing'
@@ -1149,10 +1213,10 @@ export function renderVariationTableSvg(
             : palette.arrow;
 
       elements.push(
-        `<line x1="${sx.toFixed(2)}" y1="${sy.toFixed(2)}" x2="${baseCenterX.toFixed(2)}" y2="${baseCenterY.toFixed(2)}" stroke="${arrowColor}" stroke-width="2" stroke-linecap="round" />`
+        `<line x1="${sx.toFixed(2)}" y1="${sy.toFixed(2)}" x2="${baseCenterX.toFixed(2)}" y2="${baseCenterY.toFixed(2)}" stroke="${arrowColor}" stroke-width="1.65" stroke-linecap="butt" shape-rendering="geometricPrecision" />`
       );
       elements.push(
-        `<polygon points="${ex.toFixed(2)},${ey.toFixed(2)} ${p1x.toFixed(2)},${p1y.toFixed(2)} ${p2x.toFixed(2)},${p2y.toFixed(2)}" fill="${arrowColor}" />`
+        `<polygon points="${ex.toFixed(2)},${ey.toFixed(2)} ${p1x.toFixed(2)},${p1y.toFixed(2)} ${p2x.toFixed(2)},${p2y.toFixed(2)}" fill="${arrowColor}" shape-rendering="geometricPrecision" />`
       );
     }
   }

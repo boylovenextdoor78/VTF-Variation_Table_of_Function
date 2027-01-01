@@ -20,173 +20,296 @@ import { adaptVariationModelForGraph } from '../features/graphing/core/analysisA
 import { MathematicalDataModel, PrecisionLevel, StudyRangeConfig, VTFsLocale } from './types';
 import { reconcileWithWolframData } from './wolfram_reconciler';
 
+function stripInternalCodes(text: string): string {
+  return text
+    .replace(/\s*\[\s*Raw:[^\]]*\]/gi, '')
+    .replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, '')
+    .replace(/\(\s*·\s*|\s*·\s*\)/g, (m) => m.replace('·', '').trim())
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function stripLeadingFunctionEq(formula: string): string {
+  return formula.trim().replace(/^(?:y|f\s*\(\s*x\s*\))\s*=\s*/i, '');
+}
+
 export function generateTechnicalTxtReport(
   model: MathematicalDataModel,
   locale: VTFsLocale = model.locale ?? 'vi'
 ): string {
   const isEn = locale === 'en';
+  const sep = isEn ? ', ' : '; ';
   const lines: string[] = [];
-  lines.push('====================================================================');
+
+  const formatExactAndApprox = (exactUni: string | undefined, decStr: string): string => {
+    if (!exactUni) return decStr;
+    if (exactUni.replace(/−/g, '-') === decStr.replace(/−/g, '-')) return exactUni;
+    return `${exactUni} (≈ ${decStr})`;
+  };
+
+  const formatPtX = (pt: MathematicalDataModel['criticalPoints'][number]): string => {
+    if (pt.isInfinity === 'neg') return '−∞';
+    if (pt.isInfinity === 'pos') return '+∞';
+    if (pt.xExact) return formatExactAndApprox(pt.xExact.unicode, pt.xDecimal);
+    if (pt.alias) return `${pt.alias} ≈ ${pt.xDecimal}`;
+    return pt.xDecimal;
+  };
+
+  const formatPtShort = (pt: MathematicalDataModel['criticalPoints'][number] | undefined): string => {
+    if (!pt) return '?';
+    if (pt.isInfinity === 'neg') return '−∞';
+    if (pt.isInfinity === 'pos') return '+∞';
+    return pt.xExact?.unicode ?? pt.alias ?? pt.xDecimal;
+  };
+
+  lines.push(isEn ? 'FUNCTION ANALYSIS' : 'KHẢO SÁT HÀM SỐ');
+  lines.push('');
+
+  // 1) Hàm số y = f(x) (1 công thức duy nhất)
+  const rhsFormula = stripLeadingFunctionEq(model.unicodeFormula || model.originalInput);
+  lines.push(isEn ? '1) Function:' : '1) Hàm số:');
+  lines.push(`   y = ${rhsFormula}`);
+  lines.push('');
+
+  // 2) Tập xác định
+  lines.push(isEn ? '2) Domain:' : '2) Tập xác định:');
+  const natDom = stripInternalCodes(model.naturalDomainDescription.unicode || '—');
+  lines.push(`   ${natDom}`);
+  const effDom = model.effectiveDomainDescription?.unicode
+    ? stripInternalCodes(model.effectiveDomainDescription.unicode)
+    : '';
+  if (effDom && effDom !== natDom && effDom !== '—') {
+    lines.push(
+      isEn ? `   Study domain: ${effDom}` : `   Miền khảo sát: ${effDom}`
+    );
+  }
+  if (model.periodicity.isPeriodic && model.periodicity.periodExact) {
+    lines.push(
+      isEn
+        ? `   Periodic with fundamental period T = ${model.periodicity.periodExact.unicode}`
+        : `   Hàm số tuần hoàn với chu kỳ cơ sở T = ${model.periodicity.periodExact.unicode}`
+    );
+  }
+  lines.push('');
+
+  // 3) Tiệm cận đứng, ngang, xiên, và cong đa thức (chỉ in khi chắc chắn có)
+  lines.push(isEn ? '3) Asymptotes:' : '3) Tiệm cận:');
+  const vAsyms = model.asymptotes.filter((a) => a.type === 'vertical');
+  const hAsyms = model.asymptotes.filter((a) => a.type === 'horizontal');
+  const oAsyms = model.asymptotes.filter((a) => a.type === 'oblique');
+  const cAsyms = model.asymptotes.filter((a) => a.type === 'curvilinear');
+
+  const fmtAsymEqs = (list: typeof vAsyms): string =>
+    list.map((a) => stripInternalCodes(a.equationUnicode)).join(sep);
+
   lines.push(
     isEn
-      ? 'VTFs — FUNCTION ANALYSIS & VARIATION TABLE REPORT (PLAIN TEXT · ISO 80000-2)'
-      : 'VTFs — BÁO CÁO PHÂN TÍCH HÀM SỐ & BẢNG BIẾN THIÊN (THUẦN VĂN BẢN)'
+      ? `   - Vertical: ${vAsyms.length > 0 ? fmtAsymEqs(vAsyms) : 'None'}`
+      : `   - Tiệm cận đứng: ${vAsyms.length > 0 ? fmtAsymEqs(vAsyms) : 'Không có'}`
   );
-  lines.push('====================================================================');
-  lines.push(`${isEn ? 'Input expression     ' : 'Biểu thức nhập       '}: ${model.originalInput}`);
-  lines.push(`${isEn ? 'Raw Text (ASCII)     ' : 'Raw Text (Notepad)   '}: ${model.rawFormula}`);
-  lines.push(`${isEn ? 'Readable Unicode     ' : 'Unicode dễ đọc       '}: ${model.unicodeFormula}`);
-  lines.push(`${isEn ? 'Selected study range ' : 'Miền xét đang chọn   '}: ${model.effectiveRangeLabel}`);
-  if (model.effectiveDomainDescription) {
-    lines.push(
-      `${isEn ? 'Effective domain     ' : 'Miền khảo sát thực tế'}: ${model.effectiveDomainDescription.unicode} [Raw: ${model.effectiveDomainDescription.raw}]`
-    );
-  }
-  if (model.functionRangeDescription) {
-    lines.push(
-      `${isEn ? 'Image range f(D)     ' : 'Tập giá trị f(D)     '}: ${model.functionRangeDescription.unicode} [Raw: ${model.functionRangeDescription.raw}]`
-    );
-  }
   lines.push(
-    `${isEn ? 'Numerical precision  ' : 'Độ chính xác cấu hình'}: ${model.precision} ${isEn ? 'significant digits' : 'chữ số có nghĩa'}`
+    isEn
+      ? `   - Horizontal: ${hAsyms.length > 0 ? fmtAsymEqs(hAsyms) : 'None'}`
+      : `   - Tiệm cận ngang: ${hAsyms.length > 0 ? fmtAsymEqs(hAsyms) : 'Không có'}`
   );
-  lines.push(`${isEn ? 'Processing status    ' : 'Trạng thái xử lý     '}: ${model.status} — ${model.statusSummary}`);
-  if (!model.canRenderVariationTable && model.isDraftTable) {
+  lines.push(
+    isEn
+      ? `   - Oblique: ${oAsyms.length > 0 ? fmtAsymEqs(oAsyms) : 'None'}`
+      : `   - Tiệm cận xiên: ${oAsyms.length > 0 ? fmtAsymEqs(oAsyms) : 'Không có'}`
+  );
+  if (cAsyms.length > 0) {
     lines.push(
       isEn
-        ? 'WARNING: UNCERTIFIED DRAFT TABLE — Some signs or roots lack rigorous proof.'
-        : 'CẢNH BÁO: BẢN NHÁP CHƯA CHỨNG NHẬN — Có khoảng dấu hoặc nghiệm chưa đủ chứng minh chặt chẽ.'
+        ? `   - Polynomial curvilinear: ${fmtAsymEqs(cAsyms)}`
+        : `   - Tiệm cận cong đa thức: ${fmtAsymEqs(cAsyms)}`
     );
   }
   lines.push('');
 
-  lines.push(isEn ? '1. NATURAL DOMAIN & PERIODICITY' : '1. MIỀN XÁC ĐỊNH & CHU KỲ');
-  lines.push(`   - ${isEn ? 'Natural domain (Unicode)' : 'Miền xác định gốc (Unicode)'}: ${model.naturalDomainDescription.unicode}`);
-  lines.push(`   - ${isEn ? 'Natural domain (Raw)    ' : 'Miền xác định gốc (Raw)    '}: ${model.naturalDomainDescription.raw}`);
-  lines.push(`   - ${isEn ? 'Periodicity / Extrema   ' : 'Tuần hoàn / Cực trị vô hạn '}: ${model.periodicity.reason}`);
-  if (model.periodicity.periodExact) {
-    lines.push(
-      `   - ${isEn ? 'Fundamental period T    ' : 'Chu kỳ cơ sở T             '}: ${model.periodicity.periodExact.unicode} (${model.periodicity.periodExact.raw})`
-    );
-  }
-  lines.push('');
-
-  lines.push(isEn ? '2. SYMBOLIC DERIVATIVE' : '2. ĐẠO HÀM KÝ HIỆU');
-  lines.push(`   - Raw Text : ${model.derivative.raw}`);
-  lines.push(`   - Unicode  : ${model.derivative.unicode}`);
-  if (model.derivative.nonDiffConditions.length > 0) {
-    lines.push(
-      `   - ${isEn ? 'Differentiability checks' : 'Điều kiện khả vi cần xét'}: ${model.derivative.nonDiffConditions.join('; ')}`
-    );
-  }
-  if (model.secondDerivative) {
-    lines.push(`   - ${isEn ? 'Second derivative' : 'Đạo hàm cấp 2'}: ${model.secondDerivative.unicode}`);
-  }
-  lines.push('');
-
-  if (model.parametricFamilies.length > 0) {
-    lines.push(
-      isEn
-        ? '3. PARAMETRIC SOLUTION FAMILIES OF DERIVATIVE f′(x) = 0 (TRIGONOMETRIC, k ∈ ℤ)'
-        : '3. TẬP HỌ NGHIỆM THAM SỐ CỦA ĐẠO HÀM f′(x) = 0 (LƯỢNG GIÁC, k ∈ ℤ)'
-    );
-    for (const fam of model.parametricFamilies) {
-      lines.push(`   - ${fam.unicode}   [Raw: ${fam.raw}] (${fam.description})`);
+  // 4) Giới hạn hai phía
+  lines.push(isEn ? '4) Two-sided limits:' : '4) Giới hạn hai phía:');
+  const limitLines: string[] = [];
+  for (const pt of model.criticalPoints) {
+    if (pt.isInfinity === 'neg' && pt.rightLimit) {
+      limitLines.push(`   - lim(x → −∞) f(x) = ${pt.rightLimit.displayUnicode}`);
+    } else if (pt.isInfinity === 'pos' && pt.leftLimit) {
+      limitLines.push(`   - lim(x → +∞) f(x) = ${pt.leftLimit.displayUnicode}`);
+    } else if (!pt.isInfinity && !pt.inDomain && (pt.leftLimit || pt.rightLimit)) {
+      const xRef = pt.xExact?.unicode ?? pt.xDecimal;
+      const parts: string[] = [];
+      if (pt.leftLimit) parts.push(`lim(x → ${xRef}⁻) f(x) = ${pt.leftLimit.displayUnicode}`);
+      if (pt.rightLimit) parts.push(`lim(x → ${xRef}⁺) f(x) = ${pt.rightLimit.displayUnicode}`);
+      limitLines.push(`   - ${parts.join(' ; ')}`);
     }
-    lines.push('');
   }
-
-  if (model.functionZeroSolution) {
-    const fz = model.functionZeroSolution;
-    lines.push(
-      isEn ? '3B. SOLUTION SET OF EQUATION f(x) = 0' : '3B. MIỀN NGHIỆM PHƯƠNG TRÌNH f(x) = 0'
-    );
-    lines.push(`   - ${fz.summaryUnicode}`);
-    for (const fam of fz.parametricFamilies) {
-      lines.push(`   - ${isEn ? 'Parametric (k ∈ ℤ)' : 'Họ nghiệm (k ∈ ℤ)'}: ${fam.unicode}   [Raw: ${fam.raw}]`);
-    }
-    for (const zi of fz.zeroIntervals) {
-      lines.push(`   - ${isEn ? 'Zero interval' : 'Khoảng nghiệm'}: x ∈ ${zi.notationUnicode}`);
-    }
-    for (const r of fz.roots) {
-      const lbl = r.xExact ? `${r.xExact.unicode} (≈ ${r.xDecimal})` : `${r.alias ? `${r.alias} = ` : ''}${r.xDecimal}`;
-      lines.push(`   • x = ${lbl} [${r.confidence} · ${r.method}]`);
-    }
-    lines.push('');
-  }
-
-  lines.push(isEn ? '4. CRITICAL POINTS & FUNCTION VALUES' : '4. ĐIỂM ĐẶC BIỆT & GIÁ TRỊ HÀM');
-  if (model.criticalPoints.length === 0) {
-    lines.push(isEn ? '   (No variation table available)' : '   (Không có bảng biến thiên khả dụng)');
+  if (limitLines.length > 0) {
+    lines.push(...limitLines);
   } else {
-    for (const pt of model.criticalPoints) {
-      const xTitle = pt.alias
-        ? `${pt.alias} ≈ ${pt.xDecimal}`
-        : pt.xExact
-          ? `${pt.xExact.unicode} (≈ ${pt.xDecimal})`
-          : pt.xDecimal;
-      const yTitle = pt.isInfinity
-        ? pt.isInfinity === 'neg'
-          ? `lim(x→−∞) = ${pt.rightLimit?.displayUnicode ?? '?'}`
-          : `lim(x→+∞) = ${pt.leftLimit?.displayUnicode ?? '?'}`
-        : pt.inDomain && pt.fValue
-          ? `f(x) = ${pt.fValue.exact ? `${pt.fValue.exact.unicode} (${pt.fValue.decimalStr})` : pt.fValue.decimalStr}`
-          : isEn
-            ? `Undefined; left lim = ${pt.leftLimit?.displayUnicode ?? '—'}, right lim = ${pt.rightLimit?.displayUnicode ?? '—'}`
-            : `Không xác định; lim trái = ${pt.leftLimit?.displayUnicode ?? '—'}, lim phải = ${pt.rightLimit?.displayUnicode ?? '—'}`;
-      lines.push(`   • x = ${xTitle}`);
-      lines.push(`     ${isEn ? 'Classification' : 'Loại điểm  '}: ${pt.pointTypes.join(', ') || (isEn ? 'partition point' : 'điểm phân chia')}`);
-      lines.push(`     ${isEn ? 'Value         ' : 'Giá trị    '}: ${yTitle}`);
-      lines.push(
-        `     ${isEn ? 'Certification ' : 'Chứng nhận '}: ${pt.xConfidence} (${pt.methodUsed})${pt.xErrorBound ? ` | ${isEn ? 'Error bound' : 'Sai số'}: ${pt.xErrorBound}` : ''}`
-      );
-    }
+    lines.push(
+      isEn
+        ? '   - No infinite limits or interior discontinuity limits on the study domain.'
+        : '   - Không có giới hạn vô cực hay điểm gián đoạn biên trong trên miền xét.'
+    );
   }
   lines.push('');
 
-  lines.push(
-    isEn
-      ? '5. MONOTONICITY INTERVALS & DERIVATIVE SIGN (EUROPEAN NOTATION)'
-      : '5. KHOẢNG ĐƠN ĐIỆU & DẤU ĐẠO HÀM'
+  // 5) Tập nghiệm f'(x) = 0
+  lines.push(isEn ? "5) Solutions of f′(x) = 0:" : "5) Tập nghiệm f′(x) = 0:");
+  if (model.derivative.ast) {
+    lines.push(`   ${model.derivative.unicode}`);
+  }
+  if (model.secondDerivative?.ast) {
+    lines.push(`   ${model.secondDerivative.unicode}`);
+  }
+  const fPrimeRoots = model.criticalPoints.filter(
+    (pt) => !pt.isInfinity && pt.inDomain && pt.fPrimeExists && pt.fPrimeValue?.isZero
   );
+  if (model.parametricFamilies.length > 0) {
+    for (const fam of model.parametricFamilies) {
+      lines.push(`   - ${stripInternalCodes(fam.unicode)}`);
+    }
+  }
+  if (fPrimeRoots.length > 0) {
+    for (const pt of fPrimeRoots) {
+      const yPart = pt.fValue
+        ? ` ⇒ f(x) = ${formatExactAndApprox(pt.fValue.exact?.unicode, pt.fValue.decimalStr)}`
+        : '';
+      lines.push(`   - x = ${formatPtX(pt)}${yPart}`);
+    }
+  } else if (model.parametricFamilies.length === 0) {
+    lines.push(
+      isEn
+        ? "   - No real solutions of f′(x) = 0 on the study domain."
+        : "   - Phương trình f′(x) = 0 vô nghiệm trên miền xét."
+    );
+  }
+  lines.push('');
+
+  // 6) Tập nghiệm f(x) = 0
+  lines.push(isEn ? '6) Solutions of f(x) = 0:' : '6) Tập nghiệm f(x) = 0:');
+  const fz = model.functionZeroSolution;
+  if (fz) {
+    const hasDetails =
+      fz.parametricFamilies.length > 0 || fz.zeroIntervals.length > 0 || fz.roots.length > 0;
+    if (fz.summaryUnicode && !hasDetails) {
+      lines.push(`   - ${stripInternalCodes(fz.summaryUnicode)}`);
+    } else {
+      for (const fam of fz.parametricFamilies) {
+        lines.push(`   - ${stripInternalCodes(fam.unicode)}`);
+      }
+      for (const zi of fz.zeroIntervals) {
+        lines.push(`   - x ∈ ${zi.notationUnicode}`);
+      }
+      for (const r of fz.roots) {
+        const lbl = r.xExact
+          ? formatExactAndApprox(r.xExact.unicode, r.xDecimal)
+          : r.alias
+            ? `${r.alias} ≈ ${r.xDecimal}`
+            : r.xDecimal;
+        lines.push(`   - x = ${lbl}`);
+      }
+      if (!hasDetails) {
+        lines.push(
+          isEn
+            ? '   - No real solutions of f(x) = 0 on the study domain.'
+            : '   - Phương trình f(x) = 0 vô nghiệm trên miền xét.'
+        );
+      }
+    }
+  } else {
+    lines.push(
+      isEn
+        ? '   - No data for f(x) = 0 on the study domain.'
+        : '   - Chưa có dữ liệu nghiệm f(x) = 0 trên miền xét.'
+    );
+  }
+  lines.push('');
+
+  // 7) Mô tả khoảng đồng biến, nghịch biến
+  lines.push(
+    isEn ? '7) Monotonicity intervals:' : '7) Kết luận đồng biến, nghịch biến:'
+  );
+  const incIntervals: string[] = [];
+  const decIntervals: string[] = [];
+  const constIntervals: string[] = [];
+  const uncertainIntervals: string[] = [];
+
   for (const iv of model.intervals) {
+    if (!iv.inDomain) continue;
     const lPt = model.criticalPoints.find((p) => p.id === iv.leftPointId);
     const rPt = model.criticalPoints.find((p) => p.id === iv.rightPointId);
-    const lLbl = lPt ? lPt.alias ?? lPt.xExact?.unicode ?? lPt.xDecimal : '?';
-    const rLbl = rPt ? rPt.alias ?? rPt.xExact?.unicode ?? rPt.xDecimal : '?';
+    const lLbl = formatPtShort(lPt);
+    const rLbl = formatPtShort(rPt);
     const ivText = isEn ? `]${lLbl}, ${rLbl}[` : `(${lLbl}; ${rLbl})`;
-    const signDesc = isEn
-      ? iv.sign === '+'
-        ? '> 0 (Strictly increasing)'
-        : iv.sign === '-'
-          ? '< 0 (Strictly decreasing)'
-          : iv.sign === '0'
-            ? '= 0 (Constant)'
-            : 'Undefined'
-      : iv.sign === '+'
-        ? '> 0 (Đồng biến)'
-        : iv.sign === '-'
-          ? '< 0 (Nghịch biến)'
-          : iv.sign === '0'
-            ? '= 0 (Hàm hằng)'
-            : 'Không xác định';
-    lines.push(`   • ${ivText}: f′(x) ${signDesc} | ${iv.certificationNote}`);
-  }
-  lines.push('');
-
-  if (model.asymptotes.length > 0) {
-    lines.push(isEn ? '6. ASYMPTOTES' : '6. ĐƯỜNG TIỆM CẬN');
-    for (const a of model.asymptotes) {
-      lines.push(`   • ${a.description}`);
+    if (iv.monotonicity === 'increasing' || iv.sign === '+') {
+      incIntervals.push(ivText);
+    } else if (iv.monotonicity === 'decreasing' || iv.sign === '-') {
+      decIntervals.push(ivText);
+    } else if (iv.monotonicity === 'constant' || iv.sign === '0') {
+      constIntervals.push(ivText);
+    } else if (iv.sign === 'uncertain') {
+      uncertainIntervals.push(ivText);
     }
-    lines.push('');
   }
 
-  lines.push(isEn ? '7. INDEPENDENT VERIFICATION' : '7. KIỂM CHỨNG ĐỘC LẬP');
-  for (const n of model.validationSummary.notes) {
-    lines.push(`   • ${n}`);
+  if (incIntervals.length > 0) {
+    lines.push(
+      isEn
+        ? `   - Strictly increasing on: ${incIntervals.join(sep)}`
+        : `   - Hàm số đồng biến trên: ${incIntervals.join(sep)}`
+    );
   }
-  lines.push('====================================================================');
+  if (decIntervals.length > 0) {
+    lines.push(
+      isEn
+        ? `   - Strictly decreasing on: ${decIntervals.join(sep)}`
+        : `   - Hàm số nghịch biến trên: ${decIntervals.join(sep)}`
+    );
+  }
+  if (constIntervals.length > 0) {
+    lines.push(
+      isEn
+        ? `   - Constant on: ${constIntervals.join(sep)}`
+        : `   - Hàm số không đổi trên: ${constIntervals.join(sep)}`
+    );
+  }
+  if (uncertainIntervals.length > 0) {
+    lines.push(
+      isEn
+        ? `   - Sign not yet conclusively determined on: ${uncertainIntervals.join(sep)}`
+        : `   - Chưa đủ căn cứ kết luận chiều biến thiên trên: ${uncertainIntervals.join(sep)}`
+    );
+  }
+  if (
+    incIntervals.length === 0 &&
+    decIntervals.length === 0 &&
+    constIntervals.length === 0 &&
+    uncertainIntervals.length === 0
+  ) {
+    lines.push(
+      isEn
+        ? '   - No monotonicity intervals available.'
+        : '   - Chưa có khoảng đơn điệu trên miền xét.'
+    );
+  }
+
+  const maxPts = model.criticalPoints.filter((p) => p.pointTypes.includes('local_max'));
+  const minPts = model.criticalPoints.filter((p) => p.pointTypes.includes('local_min'));
+  if (maxPts.length > 0) {
+    lines.push(
+      isEn
+        ? `   - Local maxima at: ${maxPts.map((p) => `x = ${formatPtShort(p)}${p.fValue ? `, y = ${p.fValue.exact?.unicode ?? p.fValue.decimalStr}` : ''}`).join(sep)}`
+        : `   - Cực đại tại: ${maxPts.map((p) => `x = ${formatPtShort(p)}${p.fValue ? `, y = ${p.fValue.exact?.unicode ?? p.fValue.decimalStr}` : ''}`).join(sep)}`
+    );
+  }
+  if (minPts.length > 0) {
+    lines.push(
+      isEn
+        ? `   - Local minima at: ${minPts.map((p) => `x = ${formatPtShort(p)}${p.fValue ? `, y = ${p.fValue.exact?.unicode ?? p.fValue.decimalStr}` : ''}`).join(sep)}`
+        : `   - Cực tiểu tại: ${minPts.map((p) => `x = ${formatPtShort(p)}${p.fValue ? `, y = ${p.fValue.exact?.unicode ?? p.fValue.decimalStr}` : ''}`).join(sep)}`
+    );
+  }
+
   return lines.join('\n');
 }
 

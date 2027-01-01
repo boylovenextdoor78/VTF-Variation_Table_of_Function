@@ -2880,14 +2880,30 @@ export function isolateRootsOnBoundedInterval(
         return false;
       };
 
+      const containsExpOrLog = (n: ASTNode): boolean => {
+        if (n.type === 'constant') return n.name === 'e';
+        if (n.type === 'unary') {
+          if (n.fn === 'exp' || n.fn === 'ln' || n.fn === 'log10' || n.fn === 'log2') return true;
+          return containsExpOrLog(n.arg);
+        }
+        if (n.type === 'nthroot') return containsExpOrLog(n.arg);
+        if (n.type === 'binary') {
+          if (n.op === '^' && n.right.type !== 'number') return true;
+          return containsExpOrLog(n.left) || containsExpOrLog(n.right);
+        }
+        return false;
+      };
+
       const isTrigAst = containsTrig(targetAst);
+      const isExpLogAst = containsExpOrLog(targetAst);
       const isHigherRadical = hasHigherOrderRadical(targetAst);
 
-      // Certified rational, quadratic radical (e + a*sqrt(b))/f, two-radical (a*sqrt(b)+c*sqrt(d)+e)/f, or trig recognizer
+      // Certified rational, quadratic radical (e + a*sqrt(b))/f, two-radical (a*sqrt(b)+c*sqrt(d)+e)/f, or e/ln/trig recognizer
       if (!snappedExact && !isHigherRadical) {
         const certAlg = certifyExactRealValue(root, Cls, displayPrecision, {
           allowPi: isTrigAst,
           allowTwoRadicals: !isTrigAst,
+          allowE: isExpLogAst,
         });
         if (certAlg) {
           const fc = fnDec(certAlg.dec);

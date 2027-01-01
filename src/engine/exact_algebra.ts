@@ -8,6 +8,7 @@ import {
   formatPiMultiple,
   formatPiPlusArcExact,
   formatQuadraticRadical,
+  getEDecimal,
   getPiDecimal,
 } from './m5_numerical';
 import { ASTNode, ExactNumberFormat, PrecisionLevel } from './types';
@@ -781,14 +782,138 @@ export function recognizeTwoRadicalDecimal(
 }
 
 /**
+ * Recognizes compact exact analytic constants involving e and ln:
+ * e^k, a/e^b, a*e^b/q, e^{-1/e}, -e^{-1/e}, e^{-e}, ±ln(a), ±ln(a/b),
+ * strictly verified at full working precision (<= certTol).
+ */
+export function recognizeAnalyticConstantE(
+  val: Decimal,
+  Cls: typeof Decimal,
+  certTol: Decimal
+): CertifiedExactMatch | null {
+  if (!val.isFinite()) return null;
+  const eDec = getEDecimal(Cls);
+  const absVal = val.abs();
+  const isNeg = val.isNegative();
+  const signRaw = isNeg ? '-' : '';
+  const signUni = isNeg ? '−' : '';
+  const signTex = isNeg ? '-' : '';
+
+  const checkCandidate = (
+    candPos: Decimal,
+    rawPos: string,
+    uniPos: string,
+    texPos: string
+  ): CertifiedExactMatch | null => {
+    const signedCand = isNeg ? candPos.neg() : candPos;
+    if (val.sub(signedCand).abs().lte(certTol)) {
+      return {
+        exact: {
+          raw: `${signRaw}${rawPos}`,
+          unicode: `${signUni}${uniPos}`,
+          latex: `${signTex}${texPos}`,
+          isExact: true,
+        },
+        dec: signedCand,
+      };
+    }
+    return null;
+  };
+
+  // 1. Special tower constants: e^{-1/e}, e^{-e}, e^{1/e}, e^e
+  const invE = new Cls(1).div(eDec);
+  const towers: Array<[Decimal, string, string, string]> = [
+    [Cls.exp(invE.neg()), 'e^(-1/e)', 'e^(−1/e)', 'e^{-1/e}'],
+    [Cls.exp(eDec.neg()), 'e^(-e)', 'e^(−e)', 'e^{-e}'],
+    [Cls.exp(invE), 'e^(1/e)', 'e^(1/e)', 'e^{1/e}'],
+    [Cls.exp(eDec), 'e^e', 'e^e', 'e^{e}'],
+  ];
+  for (const [c, r, u, tx] of towers) {
+    const hit = checkCandidate(c, r, u, tx);
+    if (hit) return hit;
+  }
+
+  // 2. Simple rationals times e^k: (p/q)*e^k or p/(q*e^|k|), |k| in {1, 2, 3}, 1 <= p,q <= 12
+  for (const k of [1, -1, 2, -2, 3, -3]) {
+    const ek = Cls.exp(k);
+    const ratio = absVal.div(ek);
+    const pq = recognizeRationalDecimal(ratio, Cls, 12n, certTol.div(ek.gt(1) ? ek : new Cls(1)));
+    if (pq && pq.num > 0n && pq.num <= 12n && pq.den <= 12n) {
+      const p = pq.num;
+      const q = pq.den;
+      const candPos = ek.mul(p.toString()).div(q.toString());
+      if (k > 0) {
+        const eRaw = k === 1 ? 'e' : `e^${k}`;
+        const eUni = k === 1 ? 'e' : `e${k === 2 ? '²' : '³'}`;
+        const eTex = k === 1 ? 'e' : `e^{${k}}`;
+        if (q === 1n) {
+          const pRaw = p === 1n ? '' : `${p}*`;
+          const pStr = p === 1n ? '' : `${p}`;
+          const hit = checkCandidate(candPos, `${pRaw}${eRaw}`, `${pStr}${eUni}`, `${pStr}${eTex}`);
+          if (hit) return hit;
+        } else {
+          const pRaw = p === 1n ? '' : `${p}*`;
+          const pStr = p === 1n ? '' : `${p}`;
+          const hit = checkCandidate(
+            candPos,
+            `${pRaw}${eRaw}/${q}`,
+            `${pStr}${eUni}/${q}`,
+            `\\frac{${pStr}${eTex}}{${q}}`
+          );
+          if (hit) return hit;
+        }
+      } else {
+        const posK = -k;
+        const eRaw = posK === 1 ? 'e' : `e^${posK}`;
+        const eUni = posK === 1 ? 'e' : `e${posK === 2 ? '²' : '³'}`;
+        const eTex = posK === 1 ? 'e' : `e^{${posK}}`;
+        const qStr = q === 1n ? '' : `${q}`;
+        const qRaw = q === 1n ? '' : `${q}*`;
+        const hit = checkCandidate(
+          candPos,
+          `${p}/(${qRaw}${eRaw})`,
+          `${p}/${qStr}${eUni}`,
+          `\\frac{${p}}{${qStr}${eTex}}`
+        );
+        if (hit) return hit;
+      }
+    }
+  }
+
+  // 3. Simple logarithms: ±ln(p/q) (1 <= p,q <= 12)
+  if (absVal.gt(0) && absVal.lt(5)) {
+    const expV = Cls.exp(absVal);
+    const pq = recognizeRationalDecimal(expV, Cls, 12n, certTol.mul(expV.add(1)));
+    if (pq && pq.num > 1n && pq.num <= 12n && pq.den <= 12n) {
+      const argDec = new Cls(pq.num.toString()).div(pq.den.toString());
+      const lnDec = Cls.ln(argDec);
+      if (pq.den === 1n) {
+        const hit = checkCandidate(lnDec, `ln(${pq.num})`, `ln(${pq.num})`, `\\ln(${pq.num})`);
+        if (hit) return hit;
+      } else {
+        const hit = checkCandidate(
+          lnDec,
+          `ln(${pq.num}/${pq.den})`,
+          `ln(${pq.num}/${pq.den})`,
+          `\\ln\\left(\\frac{${pq.num}}{${pq.den}}\\right)`
+        );
+        if (hit) return hit;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * Full high-precision formula certifier for non-Cardano exact values (x or y = f(x)).
- * Checks rationals, quadratic radicals, two-radical forms, and optional r*pi + algebraic forms.
+ * Checks rationals, quadratic radicals, two-radical forms, optional e/ln constants, and optional r*pi + algebraic forms.
  */
 export function certifyExactRealValue(
   val: Decimal,
   Cls: typeof Decimal,
   precision: PrecisionLevel,
-  opts: { allowPi?: boolean; allowTwoRadicals?: boolean } = {}
+  opts: { allowPi?: boolean; allowTwoRadicals?: boolean; allowE?: boolean } = {}
 ): CertifiedExactMatch | null {
   if (!val.isFinite()) return null;
   const certTol = Cls.pow(10, -(precision + 8));
@@ -886,6 +1011,12 @@ export function certifyExactRealValue(
         }
       }
     }
+  }
+
+  // 5. Compact analytic constants involving e or ln (e, 1/e, -1/e, e^{-1/e}, e^{-e}, ln(a/b), a/e^b)
+  if (opts.allowE) {
+    const eMatch = recognizeAnalyticConstantE(val, Cls, certTol);
+    if (eMatch) return eMatch;
   }
 
   return null;

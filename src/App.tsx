@@ -964,26 +964,15 @@ export default function App() {
   };
 
   const copyItems = [
-    { key: 'raw', label: 'Raw Text', getText: () => model.rawFormula },
-    { key: 'uni', label: 'Unicode', getText: () => model.unicodeFormula },
-    { key: 'deriv', label: isEn ? 'Derivative' : 'Đạo hàm', getText: () => model.derivative.raw },
+    { key: 'deriv', label: isEn ? 'Derivative' : 'Đạo hàm', getText: () => model.derivative.unicode },
     {
-      key: 'dom',
-      label: isEn ? 'Domain' : 'Miền xác định',
-      getText: () => model.effectiveDomainDescription?.unicode ?? model.naturalDomainDescription.unicode,
+      key: 'deriv2',
+      label: isEn ? 'Second derivative' : 'Đạo hàm cấp 2',
+      getText: () => model.secondDerivative?.unicode ?? '—',
     },
-    ...(model.functionRangeDescription
-      ? [
-          {
-            key: 'range',
-            label: isEn ? 'Range' : 'Tập giá trị',
-            getText: () => model.functionRangeDescription!.unicode,
-          },
-        ]
-      : []),
     {
       key: 'full',
-      label: isEn ? 'Full Report (TXT)' : 'Full Analysis (TXT)',
+      label: isEn ? 'Full analysis' : 'Bản phân tích đầy đủ',
       getText: () => generateTechnicalTxtReport(model, resolvedLocale),
     },
   ];

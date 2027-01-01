@@ -441,7 +441,7 @@ export function VariationTableViewport({
       )}
 
       {viewMode === 'table' ? (
-        <div className={`overflow-x-auto px-4 py-6 sm:px-6 sm:py-7 ${svgTheme === 'dark' ? 'bg-[#0E1013]' : 'bg-zinc-50'}`}>
+        <div className={`overflow-x-auto px-4 py-6 sm:px-6 sm:py-8 ${svgTheme === 'dark' ? 'bg-[#0E1013]' : 'bg-white'}`}>
           <div
             className="mx-auto transition-[width]"
             style={{
@@ -449,9 +449,7 @@ export function VariationTableViewport({
             }}
           >
             <div
-              className={`overflow-hidden rounded-[8px] border [&_svg]:w-full [&_svg]:h-auto [&_svg]:block ${
-                svgTheme === 'dark' ? 'border-white/[0.12] bg-[#0E1013]' : 'border-zinc-200 bg-white'
-              }`}
+              className="[&_svg]:w-full [&_svg]:h-auto [&_svg]:block"
               dangerouslySetInnerHTML={{ __html: svgOutput.svgString }}
             />
           </div>
